@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/c_root" android:layout_width="match_parent" android:layout_height="match_parent">
+
+    <ImageView android:id="@+id/c_bg" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/w_bg" android:scaleType="fitXY" />
+    <ImageView android:id="@+id/c_record" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/w_record" android:scaleType="centerInside" android:padding="48dp" />
+    <ImageView android:id="@+id/c_cover" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="centerCrop" android:contentDescription="Cover" />
+    <ImageView android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/w_bottomshade" android:scaleType="fitXY" />
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="bottom" android:orientation="horizontal" android:gravity="bottom"
+        android:paddingStart="18dp" android:paddingEnd="14dp" android:paddingBottom="16dp">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical">
+            <TextView android:id="@+id/c_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="#FFFFFFFF" android:textSize="20sp" android:textStyle="bold" android:maxLines="2"
+                android:ellipsize="end" android:shadowColor="#99000000" android:shadowRadius="6" android:text="My Music" />
+            <TextView android:id="@+id/c_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="#DDFFFFFF" android:textSize="14sp" android:maxLines="1" android:ellipsize="end"
+                android:shadowColor="#99000000" android:shadowRadius="6" android:text="Tap to play" />
+        </LinearLayout>
+        <ImageView android:id="@+id/c_play" android:layout_width="40dp" android:layout_height="40dp"
+            android:src="@drawable/w_play" android:contentDescription="Play or pause" />
+    </LinearLayout>
+</FrameLayout>
