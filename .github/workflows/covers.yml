@@ -1,0 +1,24 @@
+name: Find covers
+on:
+  push:
+    branches: [covers]
+    paths: [list.json, fetch.py, .github/workflows/covers.yml]
+permissions:
+  contents: write
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python fetch.py
+      - name: Save covers
+        run: |
+          git config user.name "covers-bot"
+          git config user.email "noreply@github.com"
+          git add covers found.json
+          git commit -m "Add found covers" || true
+          git push
