@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_desc">Now playing with play, skip, albums, shuffle, recently played and favorites</string>
-    <string name="widget_cover_desc">Big cover of the song that's playing, with its name. Tap to play or pause.</string>
+    <string name="widget_cover_desc">Big cover of the song that is playing, with its name. Tap to play or pause.</string>
 </resources>
