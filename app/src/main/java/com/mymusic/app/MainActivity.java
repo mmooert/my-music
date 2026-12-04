@@ -10,12 +10,18 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
+import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
@@ -26,27 +32,47 @@ import android.os.PowerManager;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.animation.LinearInterpolator;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.GridLayout;
 import android.widget.GridView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 public class MainActivity extends Activity {
 
@@ -74,13 +100,31 @@ public class MainActivity extends Activity {
     Theme t = THEMES[0];
     boolean grid = false;
 
+    // ---------- data ----------
     static class Song {
-        long id; String title; String artist; long duration; Uri uri;
+        long id; String title; String artist; String folder; long duration; Uri uri;
+    }
+
+    static class Album {
+        String name; final List<Long> ids = new ArrayList<>(); boolean user;
+        Album(String name, boolean user) { this.name = name; this.user = user; }
     }
 
     final List<Song> all = new ArrayList<>();
+    final Map<Long, Song> byId = new HashMap<>();
     final List<Song> shown = new ArrayList<>();
-    int current = -1;
+    final List<Album> userAlbums = new ArrayList<>();
+    final List<Album> folderAlbums = new ArrayList<>();
+    final List<Album> albumsShown = new ArrayList<>();
+    final LinkedHashSet<Long> favs = new LinkedHashSet<>();
+
+    static final int SONGS = 0, ALBUMS = 1, FAVS = 2, GAMES = 3, ALBUM = 4, GAME = 5;
+    int mode = SONGS;
+    Album openAlbum;
+
+    // ---------- playback ----------
+    List<Song> queue = new ArrayList<>();
+    int qi = -1;
     boolean shuffle = false, repeat = false, loaded = false, noPermission = false;
     String query = "";
     MediaPlayer player;
@@ -88,13 +132,27 @@ public class MainActivity extends Activity {
     final Random random = new Random();
     SharedPreferences prefs;
 
-    TextView nowTitle, nowArtist, timeCur, timeDur, countView, emptyView;
+    // ---------- cover art ----------
+    final LruCache<String, Bitmap> artCache = new LruCache<String, Bitmap>(
+            (int) Math.min(Runtime.getRuntime().maxMemory() / 1024 / 8, 40 * 1024)) {
+        @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount() / 1024; }
+    };
+    final Set<String> noArt = new HashSet<>();
+    final ExecutorService pool = Executors.newFixedThreadPool(2);
+
+    // ---------- views ----------
+    TextView nowTitle, nowArtist, timeCur, timeDur, countView, emptyView, nowHeart;
     Button playBtn, shufBtn, repBtn;
     SeekBar seek;
-    GridView songsView;
-    SongAdapter adapter;
+    GridView listView;
+    SongAdapter songAdapter;
+    AlbumAdapter albumAdapter;
     RecordView record;
+    FrameLayout content;
+    LinearLayout bar, nav;
+    EditText search;
     boolean userSeeking = false;
+    Runnable gameCleanup;
 
     int dp(float v) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
@@ -129,10 +187,53 @@ public class MainActivity extends Activity {
         int ti = prefs.getInt("theme", 0);
         t = THEMES[Math.max(0, Math.min(ti, THEMES.length - 1))];
         grid = prefs.getBoolean("grid", false);
+        shuffle = prefs.getBoolean("shuffle", false);
+        repeat = prefs.getBoolean("repeat", false);
+        loadStore();
         buildUi();
         if (hasPermission()) loadSongs();
         else askPermission();
         handler.post(ticker);
+    }
+
+    // ---------- saved favorites + albums ----------
+    void loadStore() {
+        favs.clear();
+        for (String s : prefs.getString("favs", "").split(",")) {
+            try { if (!s.isEmpty()) favs.add(Long.parseLong(s)); } catch (Exception ignored) { }
+        }
+        userAlbums.clear();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("albums", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                Album a = new Album(o.getString("name"), true);
+                JSONArray ids = o.getJSONArray("ids");
+                for (int j = 0; j < ids.length(); j++) a.ids.add(ids.getLong(j));
+                userAlbums.add(a);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    void saveFavs() {
+        StringBuilder b = new StringBuilder();
+        for (Long id : favs) { if (b.length() > 0) b.append(','); b.append(id); }
+        prefs.edit().putString("favs", b.toString()).apply();
+    }
+
+    void saveAlbums() {
+        try {
+            JSONArray arr = new JSONArray();
+            for (Album a : userAlbums) {
+                JSONObject o = new JSONObject();
+                o.put("name", a.name);
+                JSONArray ids = new JSONArray();
+                for (Long id : a.ids) ids.put(id);
+                o.put("ids", ids);
+                arr.put(o);
+            }
+            prefs.edit().putString("albums", arr.toString()).apply();
+        } catch (Exception ignored) { }
     }
 
     // ---------- permissions ----------
@@ -141,9 +242,7 @@ public class MainActivity extends Activity {
                 : Manifest.permission.READ_EXTERNAL_STORAGE;
     }
 
-    boolean hasPermission() {
-        return checkSelfPermission(permName()) == PackageManager.PERMISSION_GRANTED;
-    }
+    boolean hasPermission() { return checkSelfPermission(permName()) == PackageManager.PERMISSION_GRANTED; }
 
     void askPermission() { requestPermissions(new String[]{permName()}, 1); }
 
@@ -165,13 +264,15 @@ public class MainActivity extends Activity {
     }
 
     // ---------- find every song on the phone ----------
+    @SuppressWarnings("deprecation")
     void loadSongs() {
         all.clear();
+        byId.clear();
         Uri collection = Build.VERSION.SDK_INT >= 29
                 ? MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
                 : MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
         String[] cols = {MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
-                MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.DURATION};
+                MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.DATA};
         String where = MediaStore.Audio.Media.IS_MUSIC + " != 0 AND " + MediaStore.Audio.Media.DURATION + " > 15000";
         try (Cursor c = getContentResolver().query(collection, cols, where, null,
                 MediaStore.Audio.Media.TITLE + " COLLATE NOCASE ASC")) {
@@ -183,62 +284,114 @@ public class MainActivity extends Activity {
                     s.artist = c.getString(2);
                     if (s.artist == null || s.artist.equals("<unknown>")) s.artist = "Unknown artist";
                     s.duration = c.getLong(3);
+                    String path = c.getString(4);
+                    s.folder = "Other";
+                    if (path != null) {
+                        File parent = new File(path).getParentFile();
+                        if (parent != null) s.folder = parent.getName();
+                    }
                     s.uri = ContentUris.withAppendedId(collection, s.id);
                     all.add(s);
+                    byId.put(s.id, s);
                 }
             }
         } catch (Exception ignored) { }
         loaded = true;
-        filter(query);
-        long last = prefs.getLong("last", -1);
-        if (player == null) {
-            for (int i = 0; i < all.size(); i++) if (all.get(i).id == last) { prepare(i, false); break; }
+
+        // every folder becomes an album
+        folderAlbums.clear();
+        TreeMap<String, Album> map = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (Song s : all) {
+            Album a = map.get(s.folder);
+            if (a == null) { a = new Album(s.folder, false); map.put(s.folder, a); }
+            a.ids.add(s.id);
         }
+        folderAlbums.addAll(map.values());
+
+        if (player == null) {
+            long last = prefs.getLong("last", -1);
+            Song ls = byId.get(last);
+            if (ls != null) { queue = new ArrayList<>(all); qi = queue.indexOf(ls); prepare(false); }
+        }
+        refreshList();
         refresh();
+    }
+
+    List<Song> songsOf(Album a) {
+        List<Song> out = new ArrayList<>();
+        for (Long id : a.ids) { Song s = byId.get(id); if (s != null) out.add(s); }
+        return out;
+    }
+
+    List<Song> favSongs() {
+        List<Song> out = new ArrayList<>();
+        for (Long id : favs) { Song s = byId.get(id); if (s != null) out.add(s); }
+        Collections.reverse(out); // newest favorite first
+        return out;
+    }
+
+    boolean matches(Song s, String needle) {
+        return needle.isEmpty() || s.title.toLowerCase(Locale.ROOT).contains(needle)
+                || s.artist.toLowerCase(Locale.ROOT).contains(needle)
+                || s.folder.toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    /** Rebuilds what the list shows for the current tab and search text. */
+    void refreshList() {
+        String needle = query.toLowerCase(Locale.ROOT).trim();
+        shown.clear();
+        albumsShown.clear();
+        List<Song> src = mode == FAVS ? favSongs() : mode == ALBUM && openAlbum != null ? songsOf(openAlbum) : all;
+        if (mode == SONGS || mode == FAVS || mode == ALBUM) {
+            for (Song s : src) if (matches(s, needle)) shown.add(s);
+        } else if (mode == ALBUMS) {
+            for (Album a : userAlbums) if (needle.isEmpty() || a.name.toLowerCase(Locale.ROOT).contains(needle)) albumsShown.add(a);
+            for (Album a : folderAlbums) if (needle.isEmpty() || a.name.toLowerCase(Locale.ROOT).contains(needle)) albumsShown.add(a);
+        }
+        if (songAdapter != null) songAdapter.notifyDataSetChanged();
+        if (albumAdapter != null) albumAdapter.notifyDataSetChanged();
+        updateBar();
+        updateEmpty();
     }
 
     void updateEmpty() {
         if (countView != null) countView.setText(!loaded ? "Looking for songs…"
-                : all.size() + (all.size() == 1 ? " song" : " songs"));
+                : all.size() + (all.size() == 1 ? " song" : " songs") + "  ·  " + favs.size() + " ♥  ·  "
+                + (userAlbums.size() + folderAlbums.size()) + " albums");
         if (emptyView == null) return;
+        String msg = null;
+        if (noPermission) msg = "My Music needs permission to find the songs on your phone.\n\nTap here to allow it.";
+        else if (!loaded) msg = null;
+        else if (mode == SONGS && all.isEmpty()) msg = "No songs found on this phone yet.\nMP3s you save will show up here automatically.";
+        else if (mode == FAVS && favs.isEmpty()) msg = "No favorites yet.\nTap the ♡ next to any song to add it here.";
+        else if (mode == ALBUM && openAlbum != null && openAlbum.ids.isEmpty()) msg = "This album is empty.\nGo to Songs, long-press a song and choose \"Add to album\".";
+        else if ((mode == SONGS || mode == FAVS || mode == ALBUM) && shown.isEmpty()) msg = "No songs match your search.";
+        else if (mode == ALBUMS && albumsShown.isEmpty() && !query.isEmpty()) msg = "No albums match your search.";
+        if (msg == null) { emptyView.setVisibility(View.GONE); return; }
+        emptyView.setText(msg);
+        emptyView.setVisibility(View.VISIBLE);
         if (noPermission) {
-            emptyView.setText("My Music needs permission to find the songs on your phone.\n\nTap here to allow it.");
             emptyView.setOnClickListener(v -> {
                 if (shouldShowRequestPermissionRationale(permName())) askPermission();
                 else startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.fromParts("package", getPackageName(), null)));
             });
-            emptyView.setVisibility(View.VISIBLE);
-        } else if (loaded && all.isEmpty()) {
-            emptyView.setOnClickListener(null);
-            emptyView.setText("No songs found on this phone yet.\nMP3s you save will show up here automatically.");
-            emptyView.setVisibility(View.VISIBLE);
-        } else if (loaded && shown.isEmpty()) {
-            emptyView.setOnClickListener(null);
-            emptyView.setText("No songs match your search.");
-            emptyView.setVisibility(View.VISIBLE);
-        } else {
-            emptyView.setVisibility(View.GONE);
-        }
-    }
-
-    void filter(String q) {
-        query = q;
-        shown.clear();
-        String needle = q.toLowerCase(Locale.ROOT).trim();
-        for (Song s : all) {
-            if (needle.isEmpty() || s.title.toLowerCase(Locale.ROOT).contains(needle)
-                    || s.artist.toLowerCase(Locale.ROOT).contains(needle)) shown.add(s);
-        }
-        if (adapter != null) adapter.notifyDataSetChanged();
-        updateEmpty();
+        } else emptyView.setOnClickListener(null);
     }
 
     // ---------- playback ----------
-    void prepare(int index, boolean start) {
-        if (all.isEmpty()) return;
-        current = (index + all.size()) % all.size();
-        Song s = all.get(current);
+    Song cur() { return qi >= 0 && qi < queue.size() ? queue.get(qi) : null; }
+
+    void playList(List<Song> list, int index) {
+        if (list.isEmpty()) return;
+        queue = new ArrayList<>(list);
+        qi = index;
+        prepare(true);
+    }
+
+    void prepare(boolean start) {
+        Song s = cur();
+        if (s == null) return;
         if (player != null) player.release();
         player = new MediaPlayer();
         player.setAudioAttributes(new AudioAttributes.Builder()
@@ -268,22 +421,33 @@ public class MainActivity extends Activity {
     }
 
     void toggle() {
-        if (player == null) { if (!all.isEmpty()) prepare(Math.max(current, 0), true); return; }
+        if (player == null) {
+            if (cur() != null) prepare(true);
+            else if (!all.isEmpty()) playList(all, 0);
+            return;
+        }
         if (player.isPlaying()) player.pause(); else player.start();
         refresh();
     }
 
     void next() {
-        if (all.isEmpty()) return;
-        if (shuffle && all.size() > 1) {
-            int n; do n = random.nextInt(all.size()); while (n == current);
-            prepare(n, true);
-        } else prepare(current + 1, true);
+        if (queue.isEmpty()) return;
+        if (shuffle && queue.size() > 1) {
+            int n; do n = random.nextInt(queue.size()); while (n == qi);
+            qi = n;
+        } else qi = (qi + 1) % queue.size();
+        prepare(true);
     }
 
     void prev() {
         if (player != null && player.getCurrentPosition() > 3000) { player.seekTo(0); return; }
-        prepare(current - 1, true);
+        if (queue.isEmpty()) return;
+        qi = (qi - 1 + queue.size()) % queue.size();
+        prepare(true);
+    }
+
+    void pauseMain() {
+        if (isPlaying()) { player.pause(); refresh(); }
     }
 
     static String fmt(long ms) {
@@ -292,12 +456,21 @@ public class MainActivity extends Activity {
     }
 
     void refresh() {
-        Song s = current >= 0 && current < all.size() ? all.get(current) : null;
+        if (nowTitle == null) return;
+        Song s = cur();
         nowTitle.setText(s == null ? "Nothing playing" : s.title);
         nowArtist.setText(s == null ? "Tap a song to start" : s.artist);
         boolean playing = isPlaying();
         playBtn.setText(playing ? "❚❚" : "▶");
         record.setSpinning(playing);
+        nowHeart.setVisibility(s == null ? View.INVISIBLE : View.VISIBLE);
+        if (s != null) {
+            boolean f = favs.contains(s.id);
+            nowHeart.setText(f ? "♥" : "♡");
+            nowHeart.setTextColor(f ? t.acc : t.mute);
+            final long sid = s.id;
+            loadArt(s, dp(120), b -> { Song c = cur(); if (c != null && c.id == sid) record.setArt(b); });
+        } else record.setArt(null);
         if (player != null) {
             int d = player.getDuration();
             seek.setMax(Math.max(d, 1));
@@ -305,7 +478,7 @@ public class MainActivity extends Activity {
         }
         shufBtn.setTextColor(shuffle ? t.acc : t.mute);
         repBtn.setTextColor(repeat ? t.acc : t.mute);
-        if (adapter != null) adapter.notifyDataSetChanged();
+        if (songAdapter != null) songAdapter.notifyDataSetChanged();
         updateEmpty();
     }
 
@@ -325,25 +498,182 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(ticker);
+        if (gameCleanup != null) gameCleanup.run();
         if (record != null) record.setSpinning(false);
         if (player != null) { player.release(); player = null; }
+        pool.shutdownNow();
         super.onDestroy();
     }
 
     @Override
-    public void onBackPressed() { moveTaskToBack(true); }
+    public void onBackPressed() {
+        if (mode == GAME) { setMode(GAMES); return; }
+        if (mode == ALBUM) { setMode(ALBUMS); return; }
+        moveTaskToBack(true);
+    }
+
+    // ---------- favorites + albums actions ----------
+    void toggleFav(Song s) {
+        if (favs.contains(s.id)) favs.remove(s.id); else favs.add(s.id);
+        saveFavs();
+        if (mode == FAVS) refreshList();
+        refresh();
+    }
+
+    AlertDialog.Builder dialog() {
+        return new AlertDialog.Builder(this, t.light ? android.R.style.Theme_Material_Light_Dialog_Alert
+                : android.R.style.Theme_Material_Dialog_Alert);
+    }
+
+    void songMenu(Song s) {
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        items.add(favs.contains(s.id) ? "♥  Remove from favorites" : "♡  Add to favorites");
+        acts.add(() -> toggleFav(s));
+        items.add("＋  Add to album…");
+        acts.add(() -> pickAlbum(s));
+        items.add("▶  Play next");
+        acts.add(() -> {
+            if (cur() == null) { playList(Collections.singletonList(s), 0); return; }
+            queue.add(qi + 1, s);
+        });
+        if (mode == ALBUM && openAlbum != null && openAlbum.user) {
+            items.add("✕  Remove from this album");
+            acts.add(() -> { openAlbum.ids.remove(s.id); saveAlbums(); refreshList(); });
+        }
+        dialog().setTitle(s.title)
+                .setItems(items.toArray(new String[0]), (d, w) -> acts.get(w).run())
+                .show();
+    }
+
+    void pickAlbum(Song s) {
+        String[] names = new String[userAlbums.size() + 1];
+        names[0] = "＋  New album…";
+        for (int i = 0; i < userAlbums.size(); i++) names[i + 1] = userAlbums.get(i).name;
+        dialog().setTitle("Add to album")
+                .setItems(names, (d, w) -> {
+                    if (w == 0) newAlbum(s);
+                    else {
+                        Album a = userAlbums.get(w - 1);
+                        if (!a.ids.contains(s.id)) a.ids.add(s.id);
+                        saveAlbums();
+                        refreshList();
+                    }
+                }).show();
+    }
+
+    void newAlbum(Song first) {
+        EditText in = new EditText(this);
+        in.setHint("Album name");
+        in.setSingleLine(true);
+        in.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(in);
+        dialog().setTitle("New album").setView(box)
+                .setPositiveButton("Create", (d, w) -> {
+                    String name = in.getText().toString().trim();
+                    if (name.isEmpty()) name = "My album " + (userAlbums.size() + 1);
+                    Album a = new Album(name, true);
+                    if (first != null) a.ids.add(first.id);
+                    userAlbums.add(0, a);
+                    saveAlbums();
+                    refreshList();
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    void renameOrDelete(Album a) {
+        dialog().setTitle(a.name)
+                .setItems(new String[]{"Rename", "Delete album"}, (d, w) -> {
+                    if (w == 0) {
+                        EditText in = new EditText(this);
+                        in.setText(a.name);
+                        in.setSingleLine(true);
+                        FrameLayout box = new FrameLayout(this);
+                        box.setPadding(dp(20), dp(8), dp(20), 0);
+                        box.addView(in);
+                        dialog().setTitle("Rename album").setView(box)
+                                .setPositiveButton("Save", (d2, w2) -> {
+                                    String n = in.getText().toString().trim();
+                                    if (!n.isEmpty()) { a.name = n; saveAlbums(); refreshList(); }
+                                }).setNegativeButton("Cancel", null).show();
+                    } else {
+                        dialog().setTitle("Delete \"" + a.name + "\"?")
+                                .setMessage("The album goes away. Your songs stay on your phone.")
+                                .setPositiveButton("Delete", (d2, w2) -> {
+                                    userAlbums.remove(a);
+                                    saveAlbums();
+                                    if (mode == ALBUM && openAlbum == a) setMode(ALBUMS); else refreshList();
+                                }).setNegativeButton("Cancel", null).show();
+                    }
+                }).show();
+    }
+
+    // ---------- cover art ----------
+    void loadArt(Song s, int px, Consumer<Bitmap> cb) {
+        String key = s.id + ":" + px;
+        Bitmap b = artCache.get(key);
+        if (b != null) { cb.accept(b); return; }
+        if (noArt.contains(String.valueOf(s.id))) { cb.accept(null); return; }
+        final Uri uri = s.uri;
+        pool.execute(() -> {
+            Bitmap bm = decodeArt(uri, px);
+            handler.post(() -> {
+                if (bm == null) noArt.add(String.valueOf(s.id));
+                else artCache.put(key, bm);
+                cb.accept(bm);
+            });
+        });
+    }
+
+    Bitmap decodeArt(Uri u, int px) {
+        MediaMetadataRetriever r = new MediaMetadataRetriever();
+        try {
+            r.setDataSource(this, u);
+            byte[] d = r.getEmbeddedPicture();
+            if (d == null) return null;
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(d, 0, d.length, o);
+            int ss = 1;
+            while (o.outWidth / (ss * 2) >= px) ss *= 2;
+            BitmapFactory.Options o2 = new BitmapFactory.Options();
+            o2.inSampleSize = ss;
+            return BitmapFactory.decodeByteArray(d, 0, d.length, o2);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            try { r.release(); } catch (Exception ignored) { }
+        }
+    }
+
+    void showArt(Song s, ImageView iv, int px) {
+        final String tag = s.id + ":" + px;
+        iv.setTag(tag);
+        iv.setImageDrawable(null);
+        iv.setVisibility(View.INVISIBLE);
+        loadArt(s, px, b -> {
+            if (b != null && tag.equals(iv.getTag())) { iv.setImageBitmap(b); iv.setVisibility(View.VISIBLE); }
+        });
+    }
 
     // ---------- spinning record ----------
     class RecordView extends View {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Path clip = new Path();
         ValueAnimator spin;
+        Bitmap art;
+        float base = 0f;
         RecordView(Context c) { super(c); }
+
+        void setArt(Bitmap b) { art = b; invalidate(); }
 
         void setSpinning(boolean on) {
             if (on) {
                 if (spin == null) {
                     spin = ValueAnimator.ofFloat(0f, 360f);
-                    spin.setDuration(5000);
+                    spin.setDuration(6000);
                     spin.setRepeatCount(ValueAnimator.INFINITE);
                     spin.setInterpolator(new LinearInterpolator());
                     spin.addUpdateListener(a -> setRotation(((float) a.getAnimatedValue() + base) % 360f));
@@ -355,7 +685,6 @@ public class MainActivity extends Activity {
                 setRotation(base);
             }
         }
-        float base = 0f;
 
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), cx = w / 2f, r = w / 2f;
@@ -365,21 +694,28 @@ public class MainActivity extends Activity {
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(Math.max(1f, w / 120f));
             p.setColor(Color.parseColor("#2A272E"));
-            for (float k = 0.88f; k > 0.45f; k -= 0.09f) c.drawCircle(cx, cx, r * k, p);
-            p.setColor(withAlpha(Color.WHITE, 40));
-            p.setStrokeWidth(w / 30f);
-            c.drawArc(cx - r * 0.72f, cx - r * 0.72f, cx + r * 0.72f, cx + r * 0.72f, 200, 40, false, p);
+            for (float k = 0.92f; k > 0.6f; k -= 0.08f) c.drawCircle(cx, cx, r * k, p);
             p.setStyle(Paint.Style.FILL);
-            p.setColor(t.acc);
-            c.drawCircle(cx, cx, r * 0.36f, p);
-            p.setColor(t.acc2);
-            c.drawArc(cx - r * 0.36f, cx - r * 0.36f, cx + r * 0.36f, cx + r * 0.36f, 0, 180, true, p);
+            float lr = r * 0.56f;
+            if (art != null) {
+                clip.reset();
+                clip.addCircle(cx, cx, lr, Path.Direction.CW);
+                c.save();
+                c.clipPath(clip);
+                c.drawBitmap(art, null, new RectF(cx - lr, cx - lr, cx + lr, cx + lr), p);
+                c.restore();
+            } else {
+                p.setColor(t.acc);
+                c.drawCircle(cx, cx, lr, p);
+                p.setColor(t.acc2);
+                c.drawArc(cx - lr, cx - lr, cx + lr, cx + lr, 0, 180, true, p);
+            }
             p.setColor(t.bg);
             c.drawCircle(cx, cx, r * 0.07f, p);
         }
     }
 
-    // ---------- screen ----------
+    // ---------- small view helpers ----------
     TextView label(String text, int color, float size, boolean bold) {
         TextView v = new TextView(this);
         v.setText(text);
@@ -389,20 +725,29 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    Button pill(String text) {
+    Button pill(String text, boolean filled) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(14);
-        b.setTextColor(t.ink);
+        b.setTextColor(filled ? Color.WHITE : t.ink);
         b.setStateListAnimator(null);
-        b.setBackground(round(t.card, 20));
+        b.setBackground(filled ? grad(t.acc2, t.acc, 20) : round(t.card, 20));
         b.setMinHeight(0); b.setMinimumHeight(0); b.setMinWidth(0); b.setMinimumWidth(0);
-        b.setPadding(dp(14), dp(10), dp(14), dp(10));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(44));
+        b.setPadding(dp(14), 0, dp(14), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(40));
         lp.setMargins(dp(8), 0, 0, 0);
         b.setLayoutParams(lp);
         return b;
+    }
+
+    void roundClip(View v, float radius) {
+        v.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline o) {
+                o.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(radius));
+            }
+        });
+        v.setClipToOutline(true);
     }
 
     String greeting() {
@@ -422,6 +767,7 @@ public class MainActivity extends Activity {
         d.setSystemUiVisibility(flags);
     }
 
+    // ---------- the screen ----------
     void buildUi() {
         if (record != null) record.setSpinning(false);
         applyWindowColors();
@@ -430,46 +776,45 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(t.bg);
 
-        // header with a soft colour glow
+        // header
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable glow = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{withAlpha(t.acc, t.light ? 60 : 90), t.bg});
-        header.setBackground(glow);
-        header.setPadding(dp(18), dp(22), dp(18), dp(6));
+        header.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{withAlpha(t.acc, t.light ? 60 : 90), t.bg}));
+        header.setPadding(dp(18), dp(18), dp(18), dp(4));
 
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.addView(label(greeting(), t.mute, 14, false));
-        titles.addView(label("My Music", t.ink, 30, true));
+        titles.addView(label(greeting(), t.mute, 13, false));
+        titles.addView(label("My Music", t.ink, 28, true));
         top.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
-        Button layoutBtn = pill(grid ? "☰ List" : "▦ Grid");
-        Button themeBtn = pill("● Theme");
+        Button layoutBtn = pill(grid ? "☰ List" : "▦ Grid", false);
+        Button themeBtn = pill("● Theme", false);
         themeBtn.setTextColor(t.acc);
         top.addView(layoutBtn);
         top.addView(themeBtn);
         header.addView(top);
 
-        countView = label("", t.mute, 13, false);
+        countView = label("", t.mute, 12, false);
         countView.setPadding(0, dp(2), 0, 0);
         header.addView(countView);
 
-        EditText search = new EditText(this);
-        search.setHint("Search songs or artists");
+        search = new EditText(this);
+        search.setHint("Search songs, artists, albums");
         search.setHintTextColor(t.mute);
         search.setTextColor(t.ink);
         search.setText(query);
         search.setSingleLine(true);
         search.setBackground(round(t.card, 24));
-        search.setPadding(dp(18), dp(12), dp(18), dp(12));
+        search.setPadding(dp(18), dp(10), dp(18), dp(10));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
-        sp.setMargins(0, dp(14), 0, dp(4));
+        sp.setMargins(0, dp(10), 0, dp(2));
         header.addView(search, sp);
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence a, int b, int c, int d) { }
-            public void onTextChanged(CharSequence a, int b, int c, int d) { filter(a.toString()); }
+            public void onTextChanged(CharSequence a, int b, int c, int d) { query = a.toString(); refreshList(); }
             public void afterTextChanged(Editable e) { }
         });
         root.addView(header);
@@ -481,63 +826,68 @@ public class MainActivity extends Activity {
         });
         themeBtn.setOnClickListener(v -> showThemes());
 
+        // album / favorites bar
+        bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(14), dp(6), dp(14), dp(6));
+        root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+
         emptyView = label("", t.mute, 16, false);
         emptyView.setGravity(Gravity.CENTER);
-        emptyView.setPadding(dp(24), dp(40), dp(24), dp(40));
+        emptyView.setPadding(dp(24), dp(36), dp(24), dp(36));
         emptyView.setVisibility(View.GONE);
         root.addView(emptyView, new LinearLayout.LayoutParams(-1, -2));
 
-        songsView = new GridView(this);
-        songsView.setNumColumns(grid ? 2 : 1);
-        songsView.setHorizontalSpacing(dp(12));
-        songsView.setVerticalSpacing(dp(grid ? 14 : 2));
-        songsView.setPadding(dp(12), dp(6), dp(12), dp(12));
-        songsView.setClipToPadding(false);
-        songsView.setSelector(android.R.color.transparent);
-        adapter = new SongAdapter();
-        songsView.setAdapter(adapter);
-        songsView.setOnItemClickListener((parent, view, pos, id) -> {
-            Song s = shown.get(pos);
-            int idx = all.indexOf(s);
-            if (idx == current && player != null) toggle(); else prepare(idx, true);
-        });
-        root.addView(songsView, new LinearLayout.LayoutParams(-1, 0, 1f));
+        content = new FrameLayout(this);
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        // player panel
+        root.addView(buildPlayer(), new LinearLayout.LayoutParams(-1, -2));
+        root.addView(buildNav(), new LinearLayout.LayoutParams(-1, dp(58)));
+
+        setContentView(root);
+        setMode(mode == GAME ? GAMES : mode);
+        refresh();
+    }
+
+    View buildPlayer() {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable pg = new GradientDrawable();
         pg.setColor(t.card);
-        pg.setCornerRadii(new float[]{dp(28), dp(28), dp(28), dp(28), 0, 0, 0, 0});
+        pg.setCornerRadii(new float[]{dp(26), dp(26), dp(26), dp(26), 0, 0, 0, 0});
         panel.setBackground(pg);
         panel.setElevation(dp(12));
-        panel.setPadding(dp(18), dp(16), dp(18), dp(16));
+        panel.setPadding(dp(16), dp(12), dp(16), dp(4));
 
         LinearLayout nowRow = new LinearLayout(this);
         nowRow.setGravity(Gravity.CENTER_VERTICAL);
         record = new RecordView(this);
-        nowRow.addView(record, new LinearLayout.LayoutParams(dp(62), dp(62)));
+        nowRow.addView(record, new LinearLayout.LayoutParams(dp(58), dp(58)));
         LinearLayout nowTexts = new LinearLayout(this);
         nowTexts.setOrientation(LinearLayout.VERTICAL);
-        nowTexts.setPadding(dp(14), 0, 0, 0);
-        nowTitle = label("Nothing playing", t.ink, 17, true);
+        nowTexts.setPadding(dp(12), 0, dp(6), 0);
+        nowTitle = label("Nothing playing", t.ink, 16, true);
         nowTitle.setSingleLine(true);
         nowTitle.setEllipsize(TextUtils.TruncateAt.MARQUEE);
         nowTitle.setMarqueeRepeatLimit(-1);
         nowTitle.setSelected(true);
-        nowArtist = label("", t.mute, 14, false);
+        nowArtist = label("", t.mute, 13, false);
         nowArtist.setSingleLine(true);
         nowArtist.setEllipsize(TextUtils.TruncateAt.END);
         nowTexts.addView(nowTitle);
         nowTexts.addView(nowArtist);
         nowRow.addView(nowTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        nowHeart = label("♡", t.mute, 24, false);
+        nowHeart.setGravity(Gravity.CENTER);
+        nowHeart.setOnClickListener(v -> { Song s = cur(); if (s != null) toggleFav(s); });
+        nowRow.addView(nowHeart, new LinearLayout.LayoutParams(dp(44), dp(44)));
         panel.addView(nowRow);
 
         seek = new SeekBar(this);
         seek.getProgressDrawable().setTint(t.acc);
         seek.getThumb().setTint(t.acc);
         LinearLayout.LayoutParams skp = new LinearLayout.LayoutParams(-1, -2);
-        skp.setMargins(-dp(8), dp(10), -dp(8), 0);
+        skp.setMargins(-dp(8), dp(6), -dp(8), 0);
         panel.addView(seek, skp);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar b, int p, boolean fromUser) { if (fromUser) timeCur.setText(fmt(p)); }
@@ -548,34 +898,156 @@ public class MainActivity extends Activity {
             }
         });
 
-        LinearLayout times = new LinearLayout(this);
-        timeCur = label("0:00", t.mute, 12, false);
-        timeDur = label("0:00", t.mute, 12, false);
-        timeDur.setGravity(Gravity.END);
-        times.addView(timeCur, new LinearLayout.LayoutParams(0, -2, 1f));
-        times.addView(timeDur, new LinearLayout.LayoutParams(0, -2, 1f));
-        panel.addView(times);
-
         LinearLayout ctl = new LinearLayout(this);
-        ctl.setGravity(Gravity.CENTER);
-        ctl.setPadding(0, dp(4), 0, 0);
-        shufBtn = ctlButton("⤮", 22, false);
-        Button prevBtn = ctlButton("⏮", 24, false);
-        playBtn = ctlButton("▶", 24, true);
-        Button nextBtn = ctlButton("⏭", 24, false);
-        repBtn = ctlButton("↻", 24, false);
+        ctl.setGravity(Gravity.CENTER_VERTICAL);
+        timeCur = label("0:00", t.mute, 11, false);
+        timeDur = label("0:00", t.mute, 11, false);
+        timeDur.setGravity(Gravity.END);
+        shufBtn = ctlButton("⤮", 20, false);
+        Button prevBtn = ctlButton("⏮", 22, false);
+        playBtn = ctlButton("▶", 22, true);
+        Button nextBtn = ctlButton("⏭", 22, false);
+        repBtn = ctlButton("↻", 22, false);
+        ctl.addView(timeCur, new LinearLayout.LayoutParams(0, -2, 1f));
         ctl.addView(shufBtn); ctl.addView(prevBtn); ctl.addView(playBtn); ctl.addView(nextBtn); ctl.addView(repBtn);
+        ctl.addView(timeDur, new LinearLayout.LayoutParams(0, -2, 1f));
         panel.addView(ctl);
 
-        shufBtn.setOnClickListener(v -> { shuffle = !shuffle; refresh(); });
-        repBtn.setOnClickListener(v -> { repeat = !repeat; refresh(); });
+        shufBtn.setOnClickListener(v -> { shuffle = !shuffle; prefs.edit().putBoolean("shuffle", shuffle).apply(); refresh(); });
+        repBtn.setOnClickListener(v -> { repeat = !repeat; prefs.edit().putBoolean("repeat", repeat).apply(); refresh(); });
         prevBtn.setOnClickListener(v -> prev());
         nextBtn.setOnClickListener(v -> next());
         playBtn.setOnClickListener(v -> toggle());
+        return panel;
+    }
 
-        root.addView(panel, new LinearLayout.LayoutParams(-1, -2));
-        setContentView(root);
-        refresh();
+    View buildNav() {
+        nav = new LinearLayout(this);
+        nav.setBackgroundColor(t.card);
+        String[][] tabs = {{"♪", "Songs"}, {"▦", "Albums"}, {"♥", "Favorites"}, {"✦", "Games"}};
+        for (int i = 0; i < tabs.length; i++) {
+            final int m = i;
+            LinearLayout tab = new LinearLayout(this);
+            tab.setOrientation(LinearLayout.VERTICAL);
+            tab.setGravity(Gravity.CENTER);
+            tab.addView(label(tabs[i][0], t.mute, 18, false));
+            tab.addView(label(tabs[i][1], t.mute, 11, false));
+            for (int k = 0; k < 2; k++) ((TextView) tab.getChildAt(k)).setGravity(Gravity.CENTER);
+            tab.setOnClickListener(v -> setMode(m));
+            nav.addView(tab, new LinearLayout.LayoutParams(0, -1, 1f));
+        }
+        return nav;
+    }
+
+    void updateNav() {
+        if (nav == null) return;
+        int active = mode == ALBUM ? ALBUMS : mode == GAME ? GAMES : mode;
+        for (int i = 0; i < nav.getChildCount(); i++) {
+            LinearLayout tab = (LinearLayout) nav.getChildAt(i);
+            int col = i == active ? t.acc : t.mute;
+            ((TextView) tab.getChildAt(0)).setTextColor(col);
+            ((TextView) tab.getChildAt(1)).setTextColor(col);
+            ((TextView) tab.getChildAt(1)).setTypeface(Typeface.create("sans-serif", i == active ? Typeface.BOLD : Typeface.NORMAL));
+        }
+    }
+
+    void setMode(int m) {
+        if (gameCleanup != null && m != GAME) { gameCleanup.run(); gameCleanup = null; }
+        if (m != mode && m != ALBUM && m != GAME && !query.isEmpty()) {
+            query = "";
+            if (search != null) search.setText("");
+        }
+        mode = m;
+        content.removeAllViews();
+        songAdapter = null;
+        albumAdapter = null;
+        search.setVisibility(m == GAMES || m == GAME ? View.GONE : View.VISIBLE);
+        search.setHint(m == ALBUMS ? "Search albums" : m == FAVS ? "Search favorites"
+                : m == ALBUM ? "Search this album" : "Search songs, artists, albums");
+        if (m == SONGS || m == FAVS || m == ALBUM) {
+            listView = newGrid(grid ? 2 : 1);
+            songAdapter = new SongAdapter();
+            listView.setAdapter(songAdapter);
+            listView.setOnItemClickListener((parent, view, pos, id) -> {
+                Song s = shown.get(pos);
+                if (s == cur() && player != null) toggle(); else playList(shown, pos);
+            });
+            listView.setOnItemLongClickListener((parent, view, pos, id) -> { songMenu(shown.get(pos)); return true; });
+            content.addView(listView);
+        } else if (m == ALBUMS) {
+            listView = newGrid(2);
+            albumAdapter = new AlbumAdapter();
+            listView.setAdapter(albumAdapter);
+            listView.setOnItemClickListener((parent, view, pos, id) -> {
+                if (pos == 0) { newAlbum(null); return; }
+                openAlbum = albumsShown.get(pos - 1);
+                setMode(ALBUM);
+            });
+            listView.setOnItemLongClickListener((parent, view, pos, id) -> {
+                if (pos > 0 && albumsShown.get(pos - 1).user) renameOrDelete(albumsShown.get(pos - 1));
+                return true;
+            });
+            content.addView(listView);
+        } else if (m == GAMES) {
+            content.addView(buildGamesMenu());
+        }
+        updateNav();
+        refreshList();
+    }
+
+    GridView newGrid(int cols) {
+        GridView g = new GridView(this);
+        g.setNumColumns(cols);
+        g.setHorizontalSpacing(dp(12));
+        g.setVerticalSpacing(dp(cols > 1 ? 14 : 2));
+        g.setPadding(dp(12), dp(4), dp(12), dp(12));
+        g.setClipToPadding(false);
+        g.setSelector(android.R.color.transparent);
+        return g;
+    }
+
+    void updateBar() {
+        if (bar == null) return;
+        bar.removeAllViews();
+        if (mode != ALBUM && mode != FAVS) { bar.setVisibility(View.GONE); return; }
+        bar.setVisibility(View.VISIBLE);
+        if (mode == ALBUM) {
+            TextView back = label("‹", t.ink, 30, false);
+            back.setPadding(dp(4), 0, dp(12), dp(4));
+            back.setOnClickListener(v -> setMode(ALBUMS));
+            bar.addView(back);
+        }
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        String name = mode == FAVS ? "Favorites" : openAlbum == null ? "" : openAlbum.name;
+        int count = mode == FAVS ? favSongs().size() : openAlbum == null ? 0 : songsOf(openAlbum).size();
+        TextView n = label(name, t.ink, 18, true);
+        n.setSingleLine(true);
+        n.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(n);
+        texts.addView(label(count + (count == 1 ? " song" : " songs")
+                + (mode == ALBUM && openAlbum != null && !openAlbum.user ? "  ·  folder" : ""), t.mute, 12, false));
+        bar.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button shuf = pill("⤮", false);
+        shuf.setOnClickListener(v -> {
+            List<Song> l = mode == FAVS ? favSongs() : songsOf(openAlbum);
+            if (l.isEmpty()) return;
+            shuffle = true;
+            prefs.edit().putBoolean("shuffle", true).apply();
+            playList(l, random.nextInt(l.size()));
+        });
+        Button play = pill("▶ Play", true);
+        play.setOnClickListener(v -> {
+            List<Song> l = mode == FAVS ? favSongs() : songsOf(openAlbum);
+            if (!l.isEmpty()) playList(l, 0);
+        });
+        bar.addView(shuf);
+        bar.addView(play);
+        if (mode == ALBUM && openAlbum != null && openAlbum.user) {
+            Button more = pill("⋯", false);
+            more.setOnClickListener(v -> renameOrDelete(openAlbum));
+            bar.addView(more);
+        }
     }
 
     Button ctlButton(String text, int size, boolean big) {
@@ -583,20 +1055,21 @@ public class MainActivity extends Activity {
         b.setText(text);
         b.setTextSize(size);
         b.setAllCaps(false);
-        b.setTextColor(big ? (t.light && t.acc == Color.parseColor("#1C1B19") ? Color.WHITE : Color.WHITE) : t.mute);
+        b.setTextColor(big ? Color.WHITE : t.mute);
         b.setStateListAnimator(null);
-        int s = dp(big ? 68 : 52);
+        int s = dp(big ? 56 : 46);
         if (big) {
             GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{t.acc2, t.acc});
             g.setShape(GradientDrawable.OVAL);
             b.setBackground(g);
-            b.setElevation(dp(6));
+            b.setElevation(dp(4));
         } else {
             b.setBackgroundColor(Color.TRANSPARENT);
         }
         b.setPadding(0, 0, 0, 0);
+        b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(s, s);
-        lp.setMargins(dp(6), 0, dp(6), 0);
+        lp.setMargins(dp(3), 0, dp(3), 0);
         b.setLayoutParams(lp);
         return b;
     }
@@ -620,8 +1093,6 @@ public class MainActivity extends Activity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(10), dp(10), dp(10), dp(10));
             row.setBackground(round(th == t ? withAlpha(t.acc, 40) : Color.TRANSPARENT, 16));
-
-            // little preview: background tile with the accent record on it
             LinearLayout swatch = new LinearLayout(this);
             swatch.setGravity(Gravity.CENTER);
             swatch.setBackground(round(th.bg, 12));
@@ -632,12 +1103,10 @@ public class MainActivity extends Activity {
             swatch.addView(dot, new LinearLayout.LayoutParams(dp(22), dp(22)));
             if (th.light) swatch.setElevation(dp(2));
             row.addView(swatch, new LinearLayout.LayoutParams(dp(44), dp(44)));
-
             TextView name = label(th.name, t.ink, 16, th == t);
             name.setPadding(dp(14), 0, 0, 0);
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
             if (th == t) row.addView(label("✓", t.acc, 18, true));
-
             row.setOnClickListener(v -> {
                 t = THEMES[idx];
                 prefs.edit().putInt("theme", idx).apply();
@@ -646,44 +1115,60 @@ public class MainActivity extends Activity {
             });
             box.addView(row, new LinearLayout.LayoutParams(-1, -2));
         }
-
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
         dlg[0] = new AlertDialog.Builder(this).setView(scroll).create();
         dlg[0].show();
-        if (dlg[0].getWindow() != null)
-            dlg[0].getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
     }
 
     // ---------- song list / grid ----------
+    int tileTop(long id) { return shiftHue(t.acc2, (id % 6) * 14f - 35f); }
+    int tileBottom(long id) { return shiftHue(t.acc, (id % 5) * 12f - 24f); }
+
+    static String initial(String s) {
+        return s == null || s.isEmpty() ? "?" : s.substring(0, 1).toUpperCase(Locale.ROOT);
+    }
+
     class SongAdapter extends BaseAdapter {
         public int getCount() { return shown.size(); }
         public Object getItem(int i) { return shown.get(i); }
         public long getItemId(int i) { return shown.get(i).id; }
 
-        int tileTop(Song s) { return shiftHue(t.acc2, (s.id % 6) * 14f - 35f); }
-        int tileBottom(Song s) { return shiftHue(t.acc, (s.id % 5) * 12f - 24f); }
-
-        String initial(Song s) {
-            return s.title.isEmpty() ? "?" : s.title.substring(0, 1).toUpperCase(Locale.ROOT);
-        }
-
         public View getView(int i, View convert, ViewGroup parent) {
             return grid ? gridItem(i, convert) : listItem(i, convert);
         }
 
+        FrameLayout artBox(int size, float radius, float textSize) {
+            FrameLayout f = new FrameLayout(MainActivity.this);
+            TextView badge = label("", Color.WHITE, textSize, true);
+            badge.setGravity(Gravity.CENTER);
+            f.addView(badge, new FrameLayout.LayoutParams(-1, -1));
+            ImageView iv = new ImageView(MainActivity.this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            f.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+            roundClip(f, radius);
+            return f;
+        }
+
+        TextView heart() {
+            TextView h = label("♡", t.mute, 22, false);
+            h.setGravity(Gravity.CENTER);
+            h.setFocusable(false);
+            return h;
+        }
+
         View listItem(int i, View convert) {
             LinearLayout row;
-            if (convert == null) {
+            if (convert == null || convert.getTag() == null || !"row".equals(((Object[]) convert.getTag())[0])) {
                 row = new LinearLayout(MainActivity.this);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(10), dp(8), dp(10), dp(8));
-                TextView badge = label("", Color.WHITE, 17, true);
-                badge.setGravity(Gravity.CENTER);
-                row.addView(badge, new LinearLayout.LayoutParams(dp(48), dp(48)));
+                row.setPadding(dp(10), dp(7), dp(4), dp(7));
+                FrameLayout art = artBox(dp(48), 12, 17);
+                row.addView(art, new LinearLayout.LayoutParams(dp(48), dp(48)));
                 LinearLayout texts = new LinearLayout(MainActivity.this);
                 texts.setOrientation(LinearLayout.VERTICAL);
-                texts.setPadding(dp(14), 0, 0, 0);
+                texts.setPadding(dp(14), 0, dp(4), 0);
                 TextView title = label("", t.ink, 16, false);
                 title.setSingleLine(true);
                 title.setEllipsize(TextUtils.TruncateAt.END);
@@ -692,60 +1177,431 @@ public class MainActivity extends Activity {
                 artist.setEllipsize(TextUtils.TruncateAt.END);
                 texts.addView(title); texts.addView(artist);
                 row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
-                row.setTag(new TextView[]{badge, title, artist});
+                TextView h = heart();
+                row.addView(h, new LinearLayout.LayoutParams(dp(44), dp(44)));
+                row.setTag(new Object[]{"row", art, title, artist, h});
             } else row = (LinearLayout) convert;
-
-            TextView[] v = (TextView[]) row.getTag();
-            Song s = shown.get(i);
-            boolean isCur = isCurrent(s);
-            v[0].setBackground(grad(tileTop(s), tileBottom(s), 12));
-            v[0].setText(isCur && isPlaying() ? "♪" : initial(s));
-            v[1].setText(s.title);
-            v[1].setTextColor(isCur ? t.acc : t.ink);
-            v[1].setTypeface(Typeface.create("sans-serif", isCur ? Typeface.BOLD : Typeface.NORMAL));
-            v[2].setText(s.artist + "  ·  " + fmt(s.duration));
-            row.setBackground(isCur ? round(withAlpha(t.acc, 36), 16) : null);
+            Object[] v = (Object[]) row.getTag();
+            bind(shown.get(i), (FrameLayout) v[1], (TextView) v[2], (TextView) v[3], (TextView) v[4], dp(96));
+            ((TextView) v[3]).setText(shown.get(i).artist + "  ·  " + fmt(shown.get(i).duration));
+            row.setBackground(isCurrent(shown.get(i)) ? round(withAlpha(t.acc, 36), 16) : null);
             return row;
         }
 
         View gridItem(int i, View convert) {
             LinearLayout card;
-            if (convert == null) {
+            if (convert == null || convert.getTag() == null || !"card".equals(((Object[]) convert.getTag())[0])) {
                 card = new LinearLayout(MainActivity.this);
                 card.setOrientation(LinearLayout.VERTICAL);
-                card.setPadding(dp(10), dp(10), dp(10), dp(12));
-                TextView art = label("", Color.WHITE, 40, true);
-                art.setGravity(Gravity.CENTER);
-                int w = (getResources().getDisplayMetrics().widthPixels - dp(12 * 2 + 12)) / 2 - dp(20);
+                card.setPadding(dp(10), dp(10), dp(10), dp(10));
+                int w = (getResources().getDisplayMetrics().widthPixels - dp(36)) / 2 - dp(20);
+                FrameLayout art = artBox(w, 14, 40);
                 card.addView(art, new LinearLayout.LayoutParams(-1, Math.max(w, dp(100))));
+                LinearLayout line = new LinearLayout(MainActivity.this);
+                line.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout texts = new LinearLayout(MainActivity.this);
+                texts.setOrientation(LinearLayout.VERTICAL);
                 TextView title = label("", t.ink, 15, true);
                 title.setSingleLine(true);
                 title.setEllipsize(TextUtils.TruncateAt.END);
-                title.setPadding(0, dp(10), 0, 0);
                 TextView artist = label("", t.mute, 13, false);
                 artist.setSingleLine(true);
                 artist.setEllipsize(TextUtils.TruncateAt.END);
-                card.addView(title);
-                card.addView(artist);
-                card.setTag(new TextView[]{art, title, artist});
+                texts.addView(title); texts.addView(artist);
+                line.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+                TextView h = heart();
+                line.addView(h, new LinearLayout.LayoutParams(dp(40), dp(44)));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.setMargins(0, dp(6), 0, 0);
+                card.addView(line, lp);
+                card.setTag(new Object[]{"card", art, title, artist, h});
             } else card = (LinearLayout) convert;
-
-            TextView[] v = (TextView[]) card.getTag();
+            Object[] v = (Object[]) card.getTag();
             Song s = shown.get(i);
-            boolean isCur = isCurrent(s);
-            v[0].setBackground(grad(tileTop(s), tileBottom(s), 14));
-            v[0].setText(isCur && isPlaying() ? "♪" : initial(s));
-            v[1].setText(s.title);
-            v[1].setTextColor(isCur ? t.acc : t.ink);
-            v[2].setText(s.artist);
+            bind(s, (FrameLayout) v[1], (TextView) v[2], (TextView) v[3], (TextView) v[4], dp(240));
             GradientDrawable bg = round(t.card, 18);
-            if (isCur) bg.setStroke(dp(2), t.acc);
+            if (isCurrent(s)) bg.setStroke(dp(2), t.acc);
             card.setBackground(bg);
             return card;
         }
 
-        boolean isCurrent(Song s) {
-            return current >= 0 && current < all.size() && all.get(current) == s;
+        void bind(Song s, FrameLayout art, TextView title, TextView artist, TextView h, int px) {
+            boolean isCur = isCurrent(s);
+            TextView badge = (TextView) art.getChildAt(0);
+            ImageView iv = (ImageView) art.getChildAt(1);
+            badge.setBackground(grad(tileTop(s.id), tileBottom(s.id), 0));
+            badge.setText(initial(s.title));
+            showArt(s, iv, px);
+            title.setText((isCur && isPlaying() ? "♪ " : "") + s.title);
+            title.setTextColor(isCur ? t.acc : t.ink);
+            artist.setText(s.artist);
+            boolean f = favs.contains(s.id);
+            h.setText(f ? "♥" : "♡");
+            h.setTextColor(f ? t.acc : t.mute);
+            h.setOnClickListener(v -> toggleFav(s));
         }
+
+        boolean isCurrent(Song s) { return cur() == s; }
+    }
+
+    class AlbumAdapter extends BaseAdapter {
+        public int getCount() { return albumsShown.size() + 1; }
+        public Object getItem(int i) { return i == 0 ? null : albumsShown.get(i - 1); }
+        public long getItemId(int i) { return i; }
+
+        public View getView(int i, View convert, ViewGroup parent) {
+            LinearLayout card = new LinearLayout(MainActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(10), dp(10), dp(10), dp(12));
+            card.setBackground(round(t.card, 18));
+            int w = (getResources().getDisplayMetrics().widthPixels - dp(36)) / 2 - dp(20);
+            if (i == 0) {
+                TextView plus = label("＋", t.acc, 44, false);
+                plus.setGravity(Gravity.CENTER);
+                GradientDrawable g = round(Color.TRANSPARENT, 14);
+                g.setStroke(dp(2), withAlpha(t.acc, 160), dp(8), dp(6));
+                plus.setBackground(g);
+                card.addView(plus, new LinearLayout.LayoutParams(-1, Math.max(w, dp(100))));
+                TextView n = label("New album", t.ink, 15, true);
+                n.setPadding(0, dp(8), 0, 0);
+                card.addView(n);
+                card.addView(label("Make your own", t.mute, 13, false));
+                return card;
+            }
+            Album a = albumsShown.get(i - 1);
+            List<Song> songs = songsOf(a);
+            // 2x2 mosaic of the first covers
+            GridLayout mosaic = new GridLayout(MainActivity.this);
+            mosaic.setColumnCount(2);
+            mosaic.setRowCount(2);
+            int half = Math.max(w, dp(100)) / 2;
+            for (int k = 0; k < 4; k++) {
+                FrameLayout cell = new FrameLayout(MainActivity.this);
+                TextView badge = label("", Color.WHITE, 22, true);
+                badge.setGravity(Gravity.CENTER);
+                long seed = k < songs.size() ? songs.get(k).id : a.name.hashCode() + k;
+                badge.setBackground(grad(tileTop(Math.abs(seed)), tileBottom(Math.abs(seed)), 0));
+                if (k == 0) badge.setText(initial(a.name));
+                cell.addView(badge, new FrameLayout.LayoutParams(-1, -1));
+                if (k < songs.size()) {
+                    ImageView iv = new ImageView(MainActivity.this);
+                    iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    cell.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+                    showArt(songs.get(k), iv, dp(120));
+                }
+                GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+                lp.width = half; lp.height = half;
+                mosaic.addView(cell, lp);
+            }
+            roundClip(mosaic, 14);
+            card.addView(mosaic, new LinearLayout.LayoutParams(half * 2, half * 2));
+            TextView n = label(a.name, t.ink, 15, true);
+            n.setSingleLine(true);
+            n.setEllipsize(TextUtils.TruncateAt.END);
+            n.setPadding(0, dp(8), 0, 0);
+            card.addView(n);
+            card.addView(label(songs.size() + (songs.size() == 1 ? " song" : " songs") + (a.user ? "  ·  yours" : ""), t.mute, 13, false));
+            return card;
+        }
+    }
+
+    // ---------- games ----------
+    View buildGamesMenu() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(16));
+        sv.addView(box);
+        box.addView(label("Mini games", t.ink, 22, true));
+        TextView sub = label("Take a break and play.", t.mute, 14, false);
+        sub.setPadding(0, 0, 0, dp(10));
+        box.addView(sub);
+        String[][] games = {
+                {"♪", "Guess the Song", "Hear a short clip of one of your songs and pick the right title.", "guess"},
+                {"〰", "Snake", "Swipe to steer, eat the dots and don't hit yourself.", "snake"},
+                {"▣", "Memory Match", "Flip the cards and find all the pairs in as few moves as you can.", "memory"},
+        };
+        for (String[] g : games) {
+            LinearLayout card = new LinearLayout(this);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setPadding(dp(14), dp(14), dp(14), dp(14));
+            card.setBackground(round(t.card, 20));
+            TextView icon = label(g[0], Color.WHITE, 26, true);
+            icon.setGravity(Gravity.CENTER);
+            icon.setBackground(grad(t.acc2, t.acc, 16));
+            card.addView(icon, new LinearLayout.LayoutParams(dp(56), dp(56)));
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setPadding(dp(14), 0, 0, 0);
+            texts.addView(label(g[1], t.ink, 17, true));
+            texts.addView(label(g[2], t.mute, 13, false));
+            int best = prefs.getInt("best_" + g[3], -1);
+            if (best >= 0) {
+                TextView b = label((g[3].equals("memory") ? "Best: " + best + " moves" : "Best: " + best), t.acc, 12, true);
+                b.setPadding(0, dp(4), 0, 0);
+                texts.addView(b);
+            }
+            card.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.setMargins(0, 0, 0, dp(12));
+            box.addView(card, lp);
+            card.setOnClickListener(v -> openGame(g[3]));
+        }
+        return sv;
+    }
+
+    void openGame(String which) {
+        mode = GAME;
+        content.removeAllViews();
+        search.setVisibility(View.GONE);
+        updateBar();
+        emptyView.setVisibility(View.GONE);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(4), dp(16), dp(12));
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = label("‹ Games", t.ink, 16, true);
+        back.setPadding(0, dp(8), dp(12), dp(8));
+        back.setOnClickListener(v -> setMode(GAMES));
+        top.addView(back, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView score = label("", t.acc, 16, true);
+        top.addView(score);
+        box.addView(top);
+        content.addView(box);
+        if (which.equals("guess")) guessGame(box, score);
+        else if (which.equals("snake")) snakeGame(box, score);
+        else memoryGame(box, score);
+        updateNav();
+    }
+
+    void saveBest(String game, int value, boolean lowerIsBetter) {
+        int best = prefs.getInt("best_" + game, -1);
+        if (best < 0 || (lowerIsBetter ? value < best : value > best)) prefs.edit().putInt("best_" + game, value).apply();
+    }
+
+    // Guess the Song
+    void guessGame(LinearLayout box, TextView scoreView) {
+        if (all.size() < 4) {
+            TextView msg = label("You need at least 4 songs on your phone to play this one.", t.mute, 16, false);
+            msg.setPadding(0, dp(30), 0, 0);
+            box.addView(msg);
+            return;
+        }
+        pauseMain();
+        final int ROUNDS = 10;
+        final int[] round = {0}, score = {0};
+        final MediaPlayer[] gp = {null};
+        final Runnable[] stopClip = {null};
+
+        TextView title = label("Guess the Song", t.ink, 22, true);
+        TextView info = label("", t.mute, 14, false);
+        RecordView disc = new RecordView(this);
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(130), dp(130));
+        dl.gravity = Gravity.CENTER_HORIZONTAL;
+        dl.setMargins(0, dp(14), 0, dp(14));
+        LinearLayout options = new LinearLayout(this);
+        options.setOrientation(LinearLayout.VERTICAL);
+        Button nextBtn = pill("Next ›", true);
+        LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(-1, dp(48));
+        nl.setMargins(0, dp(6), 0, 0);
+        box.addView(title);
+        box.addView(info);
+        box.addView(disc, dl);
+        ScrollView sv = new ScrollView(this);
+        LinearLayout inner = new LinearLayout(this);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.addView(options);
+        inner.addView(nextBtn, nl);
+        sv.addView(inner);
+        box.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        Runnable release = () -> {
+            if (stopClip[0] != null) handler.removeCallbacks(stopClip[0]);
+            if (gp[0] != null) { try { gp[0].release(); } catch (Exception ignored) { } gp[0] = null; }
+            disc.setSpinning(false);
+        };
+        gameCleanup = release;
+
+        final Runnable[] startRound = new Runnable[1];
+        startRound[0] = () -> {
+            release.run();
+            options.removeAllViews();
+            nextBtn.setVisibility(View.GONE);
+            if (round[0] >= ROUNDS) {
+                saveBest("guess", score[0], false);
+                title.setText("You got " + score[0] + " / " + ROUNDS + "!");
+                info.setText(score[0] >= 8 ? "You really know your music." : score[0] >= 5 ? "Nice ears!" : "Keep listening and try again.");
+                disc.setArt(null);
+                nextBtn.setText("Play again");
+                nextBtn.setVisibility(View.VISIBLE);
+                nextBtn.setOnClickListener(v -> { round[0] = 0; score[0] = 0; title.setText("Guess the Song"); startRound[0].run(); });
+                return;
+            }
+            round[0]++;
+            scoreView.setText("Score " + score[0]);
+            info.setText("Round " + round[0] + " of " + ROUNDS + "  ·  listen…");
+            List<Song> pick = new ArrayList<>(all);
+            Collections.shuffle(pick, random);
+            Song answer = pick.get(0);
+            List<Song> choices = new ArrayList<>(pick.subList(0, 4));
+            Collections.shuffle(choices, random);
+            disc.setArt(null);
+            // play a 10 second clip from the middle of the song
+            try {
+                MediaPlayer mp = new MediaPlayer();
+                mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+                mp.setDataSource(this, answer.uri);
+                mp.prepare();
+                int d = mp.getDuration();
+                mp.seekTo((int) (d * (0.25 + random.nextDouble() * 0.35)));
+                mp.start();
+                gp[0] = mp;
+                disc.setSpinning(true);
+                stopClip[0] = () -> { if (gp[0] != null) { try { gp[0].pause(); } catch (Exception ignored) { } } disc.setSpinning(false); };
+                handler.postDelayed(stopClip[0], 10000);
+            } catch (Exception e) {
+                info.setText("Round " + round[0] + " of " + ROUNDS + "  ·  couldn't play this clip");
+            }
+            for (Song c : choices) {
+                Button b = new Button(this);
+                b.setAllCaps(false);
+                b.setText(c.title + (c.artist.equals("Unknown artist") ? "" : "\n" + c.artist));
+                b.setTextColor(t.ink);
+                b.setTextSize(15);
+                b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                b.setPadding(dp(16), dp(10), dp(16), dp(10));
+                b.setStateListAnimator(null);
+                b.setBackground(round(t.card, 16));
+                LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
+                bl.setMargins(0, 0, 0, dp(8));
+                options.addView(b, bl);
+                b.setOnClickListener(v -> {
+                    if (nextBtn.getVisibility() == View.VISIBLE) return;
+                    boolean right = c == answer;
+                    if (right) score[0]++;
+                    scoreView.setText("Score " + score[0]);
+                    info.setText(right ? "Correct! ✓" : "Not quite. It was \"" + answer.title + "\"");
+                    for (int k = 0; k < options.getChildCount(); k++) {
+                        Button ob = (Button) options.getChildAt(k);
+                        Song os = choices.get(k);
+                        if (os == answer) { ob.setBackground(round(withAlpha(Color.parseColor("#2ED47A"), 90), 16)); }
+                        else if (ob == b) { ob.setBackground(round(withAlpha(Color.parseColor("#FF4F4F"), 90), 16)); }
+                    }
+                    loadArt(answer, dp(200), disc::setArt);
+                    nextBtn.setText(round[0] >= ROUNDS ? "See score" : "Next ›");
+                    nextBtn.setVisibility(View.VISIBLE);
+                    nextBtn.setOnClickListener(v2 -> startRound[0].run());
+                });
+            }
+        };
+        startRound[0].run();
+    }
+
+    // Snake
+    void snakeGame(LinearLayout box, TextView scoreView) {
+        box.addView(label("Snake", t.ink, 22, true));
+        TextView info = label("Swipe on the board to steer.", t.mute, 14, false);
+        info.setPadding(0, 0, 0, dp(10));
+        box.addView(info);
+        int best = Math.max(0, prefs.getInt("best_snake", 0));
+        scoreView.setText("Best " + best);
+        SnakeView sv = new SnakeView(this, t.card, withAlpha(t.ink, t.light ? 10 : 14), t.acc2, t.acc,
+                t.light ? Color.parseColor("#E0A400") : Color.parseColor("#FFD54F"), t.ink,
+                (score, over) -> {
+                    scoreView.setText("Score " + score);
+                    if (over) { saveBest("snake", score, false); info.setText("Best: " + Math.max(score, prefs.getInt("best_snake", 0))); }
+                });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        box.addView(sv, lp);
+        gameCleanup = sv::stop;
+    }
+
+    // Memory Match
+    void memoryGame(LinearLayout box, TextView scoreView) {
+        box.addView(label("Memory Match", t.ink, 22, true));
+        TextView info = label("Find all 8 pairs.", t.mute, 14, false);
+        info.setPadding(0, 0, 0, dp(10));
+        box.addView(info);
+        final String[] symbols = {"♪", "♫", "★", "♥", "☀", "☂", "⚡", "✿"};
+        final int[] colors = {t.acc, t.acc2, shiftHue(t.acc, 60), shiftHue(t.acc, 120), shiftHue(t.acc, 180),
+                shiftHue(t.acc, 240), shiftHue(t.acc2, 90), shiftHue(t.acc2, 200)};
+        GridLayout g = new GridLayout(this);
+        g.setColumnCount(4);
+        g.setRowCount(4);
+        box.addView(g, new LinearLayout.LayoutParams(-1, -2));
+        Button again = pill("Play again", true);
+        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, dp(48));
+        al.setMargins(0, dp(12), 0, 0);
+        box.addView(again, al);
+
+        final int[] deck = new int[16];
+        final boolean[] done = new boolean[16];
+        final int[] state = {-1, -1, 0, 0}; // first, second, moves, pairs
+        final boolean[] busy = {false};
+        final TextView[] cards = new TextView[16];
+        int size = (getResources().getDisplayMetrics().widthPixels - dp(32)) / 4 - dp(8);
+
+        Runnable deal = () -> {
+            List<Integer> l = new ArrayList<>();
+            for (int i = 0; i < 8; i++) { l.add(i); l.add(i); }
+            Collections.shuffle(l, random);
+            for (int i = 0; i < 16; i++) {
+                deck[i] = l.get(i);
+                done[i] = false;
+                cards[i].setText("");
+                cards[i].setBackground(grad(withAlpha(t.acc2, 120), withAlpha(t.acc, 160), 14));
+                cards[i].setAlpha(1f);
+            }
+            state[0] = -1; state[1] = -1; state[2] = 0; state[3] = 0;
+            scoreView.setText("Moves 0");
+            info.setText("Find all 8 pairs.");
+            again.setVisibility(View.GONE);
+        };
+
+        for (int i = 0; i < 16; i++) {
+            final int idx = i;
+            TextView c = label("", Color.WHITE, 30, true);
+            c.setGravity(Gravity.CENTER);
+            GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+            lp.width = size; lp.height = size;
+            lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+            g.addView(c, lp);
+            cards[i] = c;
+            c.setOnClickListener(v -> {
+                if (busy[0] || done[idx] || idx == state[0]) return;
+                c.setText(symbols[deck[idx]]);
+                c.setBackground(round(colors[deck[idx]], 14));
+                if (state[0] < 0) { state[0] = idx; return; }
+                state[1] = idx;
+                state[2]++;
+                scoreView.setText("Moves " + state[2]);
+                int a = state[0], b = state[1];
+                if (deck[a] == deck[b]) {
+                    done[a] = true; done[b] = true;
+                    state[3]++;
+                    state[0] = -1; state[1] = -1;
+                    if (state[3] == 8) {
+                        saveBest("memory", state[2], true);
+                        info.setText("You found them all in " + state[2] + " moves! Best: " + prefs.getInt("best_memory", state[2]));
+                        again.setVisibility(View.VISIBLE);
+                    }
+                } else {
+                    busy[0] = true;
+                    handler.postDelayed(() -> {
+                        for (int k : new int[]{a, b}) {
+                            cards[k].setText("");
+                            cards[k].setBackground(grad(withAlpha(t.acc2, 120), withAlpha(t.acc, 160), 14));
+                        }
+                        state[0] = -1; state[1] = -1;
+                        busy[0] = false;
+                    }, 700);
+                }
+            });
+        }
+        again.setOnClickListener(v -> deal.run());
+        deal.run();
+        gameCleanup = () -> busy[0] = true;
     }
 }
