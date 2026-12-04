@@ -4,6 +4,14 @@ import android.Manifest;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.graphics.drawable.Icon;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
@@ -74,7 +82,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements PlaybackService.Controller {
 
     // ---------- themes ----------
     static class Theme {
@@ -154,6 +162,13 @@ public class MainActivity extends Activity {
     boolean userSeeking = false;
     Runnable gameCleanup;
 
+    // ---------- notification + lock screen controls ----------
+    static final String CHANNEL = "playback";
+    MediaSession session;
+    Bitmap sessionArt;
+    long sessionSongId = -1;
+    boolean controlsShown = false;
+
     int dp(float v) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
     }
@@ -190,6 +205,7 @@ public class MainActivity extends Activity {
         shuffle = prefs.getBoolean("shuffle", false);
         repeat = prefs.getBoolean("repeat", false);
         loadStore();
+        setupSession();
         buildUi();
         if (hasPermission()) loadSongs();
         else askPermission();
@@ -420,7 +436,7 @@ public class MainActivity extends Activity {
         try { return player != null && player.isPlaying(); } catch (Exception e) { return false; }
     }
 
-    void toggle() {
+    public void toggle() {
         if (player == null) {
             if (cur() != null) prepare(true);
             else if (!all.isEmpty()) playList(all, 0);
@@ -430,7 +446,7 @@ public class MainActivity extends Activity {
         refresh();
     }
 
-    void next() {
+    public void next() {
         if (queue.isEmpty()) return;
         if (shuffle && queue.size() > 1) {
             int n; do n = random.nextInt(queue.size()); while (n == qi);
@@ -439,7 +455,7 @@ public class MainActivity extends Activity {
         prepare(true);
     }
 
-    void prev() {
+    public void prev() {
         if (player != null && player.getCurrentPosition() > 3000) { player.seekTo(0); return; }
         if (queue.isEmpty()) return;
         qi = (qi - 1 + queue.size()) % queue.size();
@@ -469,7 +485,13 @@ public class MainActivity extends Activity {
             nowHeart.setText(f ? "♥" : "♡");
             nowHeart.setTextColor(f ? t.acc : t.mute);
             final long sid = s.id;
-            loadArt(s, dp(120), b -> { Song c = cur(); if (c != null && c.id == sid) record.setArt(b); });
+            loadArt(s, dp(120), b -> {
+                Song c = cur();
+                if (c != null && c.id == sid) {
+                    record.setArt(b);
+                    if (b != null && sessionArt != b) { sessionSongId = sid; sessionArt = b; updateSession(); }
+                }
+            });
         } else record.setArt(null);
         if (player != null) {
             int d = player.getDuration();
@@ -480,6 +502,7 @@ public class MainActivity extends Activity {
         repBtn.setTextColor(repeat ? t.acc : t.mute);
         if (songAdapter != null) songAdapter.notifyDataSetChanged();
         updateEmpty();
+        updateSession();
     }
 
     final Runnable ticker = new Runnable() {
@@ -501,6 +524,9 @@ public class MainActivity extends Activity {
         if (gameCleanup != null) gameCleanup.run();
         if (record != null) record.setSpinning(false);
         if (player != null) { player.release(); player = null; }
+        PlaybackService.controller = null;
+        PlaybackService.stop(this);
+        if (session != null) { session.setActive(false); session.release(); session = null; }
         pool.shutdownNow();
         super.onDestroy();
     }
@@ -510,6 +536,73 @@ public class MainActivity extends Activity {
         if (mode == GAME) { setMode(GAMES); return; }
         if (mode == ALBUM) { setMode(ALBUMS); return; }
         moveTaskToBack(true);
+    }
+
+    void setupSession() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        NotificationChannel ch = new NotificationChannel(CHANNEL, "Music controls", NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription("Play, pause and skip songs from the notification bar and lock screen");
+        ch.setShowBadge(false);
+        nm.createNotificationChannel(ch);
+        session = new MediaSession(this, "MyMusic");
+        session.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() { if (!isPlaying()) toggle(); }
+            @Override public void onPause() { if (isPlaying()) toggle(); }
+            @Override public void onSkipToNext() { next(); }
+            @Override public void onSkipToPrevious() { prev(); }
+            @Override public void onSeekTo(long pos) { if (player != null) { player.seekTo((int) pos); updateSession(); } }
+            @Override public void onStop() { if (isPlaying()) toggle(); }
+        });
+        session.setActive(true);
+        PlaybackService.controller = this;
+    }
+
+    PendingIntent svc(String action, int req) {
+        Intent i = new Intent(this, PlaybackService.class).setAction(action);
+        return PendingIntent.getService(this, req, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** Updates the notification bar / lock screen controls to match the player. */
+    void updateSession() {
+        if (session == null) return;
+        Song s = cur();
+        if (s == null) return;
+        boolean playing = isPlaying();
+        if (!playing && !controlsShown) return; // nothing has played yet
+        if (s.id != sessionSongId) { sessionSongId = s.id; sessionArt = null; }
+        long dur = s.duration, pos = 0;
+        try { if (player != null) { dur = player.getDuration(); pos = player.getCurrentPosition(); } } catch (Exception ignored) { }
+        MediaMetadata.Builder m = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, s.title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, s.artist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, s.folder)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, dur);
+        if (sessionArt != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, sessionArt);
+        session.setMetadata(m.build());
+        session.setPlaybackState(new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+                        | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO)
+                .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, pos, playing ? 1f : 0f)
+                .build());
+
+        Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent content = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification.Builder b = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notif)
+                .setContentTitle(s.title)
+                .setContentText(s.artist)
+                .setContentIntent(content)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setOngoing(playing)
+                .setShowWhen(false)
+                .setColor(t.acc)
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_media_previous), "Previous", svc(PlaybackService.PREV, 1)).build())
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play), playing ? "Pause" : "Play", svc(PlaybackService.TOGGLE, 2)).build())
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_media_next), "Next", svc(PlaybackService.NEXT, 3)).build())
+                .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+        if (sessionArt != null) b.setLargeIcon(sessionArt);
+        controlsShown = true;
+        PlaybackService.update(this, b.build(), playing);
     }
 
     // ---------- favorites + albums actions ----------
@@ -895,6 +988,7 @@ public class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar b) {
                 if (player != null) player.seekTo(b.getProgress());
                 userSeeking = false;
+                updateSession();
             }
         });
 
