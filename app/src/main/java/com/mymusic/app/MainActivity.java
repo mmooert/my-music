@@ -103,6 +103,18 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             new Theme("Candy (light)", "#FFF4F7", "#FFFFFF", "#2A1230", "#8A6C8C", "#FF4F8B", "#FF9A5C", true),
             new Theme("Mint (light)", "#F1FBF6", "#FFFFFF", "#10261C", "#5F7D6E", "#0FA968", "#33C4C4", true),
             new Theme("Paper (light)", "#F6F4EF", "#FFFFFF", "#1C1B19", "#77736B", "#1C1B19", "#5A5650", true),
+            new Theme("Neon night", "#0A0A12", "#16162A", "#F0F0FF", "#8E8EB5", "#FF2BD6", "#00E5FF", false),
+            new Theme("Galaxy", "#0B0820", "#1A1440", "#EEEAFF", "#9D96D0", "#7C4DFF", "#00C2FF", false),
+            new Theme("Forest", "#0E1A12", "#183024", "#ECF5EC", "#8FAE94", "#43A047", "#C0DD6B", false),
+            new Theme("Lava", "#170A06", "#2A140C", "#FFF0E8", "#C29A8A", "#FF3D00", "#FFB300", false),
+            new Theme("Cherry", "#1E0A10", "#34121C", "#FFEAF0", "#CC9AAA", "#E91E63", "#FF80AB", false),
+            new Theme("Coffee", "#1A140F", "#2B221A", "#F7EFE6", "#B5A493", "#B9733F", "#E3B98C", false),
+            new Theme("Steel", "#101418", "#1C232A", "#E8EEF2", "#8C9AA5", "#546E7A", "#90A4AE", false),
+            new Theme("Retro arcade", "#120B1E", "#22163A", "#FFF6D6", "#B8A6D9", "#FF4081", "#FFC400", false),
+            new Theme("Arctic (light)", "#EEF6FB", "#FFFFFF", "#0E2433", "#5D7A8C", "#0277BD", "#26C6DA", true),
+            new Theme("Lavender (light)", "#F6F2FD", "#FFFFFF", "#23173A", "#7A6E91", "#7E57C2", "#EC407A", true),
+            new Theme("Peach (light)", "#FFF5EE", "#FFFFFF", "#3A1F12", "#8F6D5C", "#F4511E", "#FFB300", true),
+            new Theme("Bubblegum (light)", "#FFF0FA", "#FFFFFF", "#3A1030", "#93708A", "#E83FA6", "#8F7CFF", true),
     };
 
     Theme t = THEMES[0];
@@ -110,7 +122,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     // ---------- data ----------
     static class Song {
-        long id; String title; String artist; String folder; long duration; Uri uri;
+        long id; String title; String artist; String folder; long duration; Uri uri; String name; long size;
     }
 
     static class Album {
@@ -342,32 +354,82 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     // ---------- find every song on the phone ----------
+    static final String[] DEFAULT_HIDDEN = {"WhatsApp Voice Notes", "Voice Recorder", "Recordings", "Call",
+            "Call recordings", "Sound recorder", "MyVoiceRecord", "MyVoiceChangerMia", "Notifications", "Ringtones",
+            "Alarms", "ringtone", "Duplicates"};
+    static final java.util.regex.Pattern AUDIO_EXT = java.util.regex.Pattern.compile("(?i).*\\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|wma|amr|3ga)$");
+    final TreeMap<String, Integer> allFolders = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    int scanGen = 0;
+    boolean scanningExtra = false;
+
+    Set<String> hiddenFolders() {
+        Set<String> d = new HashSet<>();
+        for (String h : DEFAULT_HIDDEN) d.add(h.toLowerCase(Locale.ROOT));
+        Set<String> saved = prefs.getStringSet("hidden_folders", null);
+        if (saved == null) return d;
+        Set<String> out = new HashSet<>();
+        for (String h : saved) out.add(h.toLowerCase(Locale.ROOT));
+        return out;
+    }
+
+    void saveHidden(Set<String> h) { prefs.edit().putStringSet("hidden_folders", new HashSet<>(h)).apply(); }
+
+    List<String> extraTrees() {
+        List<String> out = new ArrayList<>();
+        for (String x : prefs.getString("extra_trees", "").split("\n")) if (!x.trim().isEmpty()) out.add(x.trim());
+        return out;
+    }
+
+    void saveTrees(List<String> trees) { prefs.edit().putString("extra_trees", TextUtils.join("\n", trees)).apply(); }
+
+    static String stripExt(String n) {
+        if (n == null) return "Untitled";
+        int d = n.lastIndexOf('.');
+        return d > 0 ? n.substring(0, d) : n;
+    }
+
     @SuppressWarnings("deprecation")
     void loadSongs() {
         all.clear();
         byId.clear();
+        allFolders.clear();
+        Set<String> hidden = hiddenFolders();
+        boolean incSystem = prefs.getBoolean("inc_system", false);
+        boolean incShort = prefs.getBoolean("inc_short", false);
         Uri collection = Build.VERSION.SDK_INT >= 29
                 ? MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
                 : MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
         String[] cols = {MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
-                MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.DATA};
-        String where = MediaStore.Audio.Media.IS_MUSIC + " != 0 AND " + MediaStore.Audio.Media.DURATION + " > 15000";
-        try (Cursor c = getContentResolver().query(collection, cols, where, null,
+                MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.DATA,
+                MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.SIZE,
+                MediaStore.Audio.Media.IS_RINGTONE, MediaStore.Audio.Media.IS_NOTIFICATION, MediaStore.Audio.Media.IS_ALARM};
+        // every audio file Android knows about, not only the ones it marks as music
+        try (Cursor c = getContentResolver().query(collection, cols, null, null,
                 MediaStore.Audio.Media.TITLE + " COLLATE NOCASE ASC")) {
             if (c != null) {
                 while (c.moveToNext()) {
+                    boolean system = c.getInt(7) != 0 || c.getInt(8) != 0 || c.getInt(9) != 0;
+                    if (system && !incSystem) continue;
+                    long dur = c.isNull(3) ? 0 : c.getLong(3);
+                    if (!incShort && dur > 0 && dur < 10000) continue;
                     Song s = new Song();
                     s.id = c.getLong(0);
-                    s.title = c.getString(1) == null ? "Untitled" : c.getString(1);
+                    s.name = c.getString(5);
+                    s.size = c.isNull(6) ? 0 : c.getLong(6);
+                    String title = c.getString(1);
+                    s.title = title == null || title.trim().isEmpty() ? stripExt(s.name) : title;
                     s.artist = c.getString(2);
-                    if (s.artist == null || s.artist.equals("<unknown>")) s.artist = "Unknown artist";
-                    s.duration = c.getLong(3);
+                    if (s.artist == null || s.artist.equals("<unknown>") || s.artist.trim().isEmpty()) s.artist = "Unknown artist";
+                    s.duration = dur;
                     String path = c.getString(4);
                     s.folder = "Other";
                     if (path != null) {
                         File parent = new File(path).getParentFile();
                         if (parent != null) s.folder = parent.getName();
                     }
+                    Integer n = allFolders.get(s.folder);
+                    allFolders.put(s.folder, n == null ? 1 : n + 1);
+                    if (hidden.contains(s.folder.toLowerCase(Locale.ROOT))) continue;
                     s.uri = ContentUris.withAppendedId(collection, s.id);
                     all.add(s);
                     byId.put(s.id, s);
@@ -375,16 +437,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             }
         } catch (Exception ignored) { }
         loaded = true;
-
-        // every folder becomes an album
-        folderAlbums.clear();
-        TreeMap<String, Album> map = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        for (Song s : all) {
-            Album a = map.get(s.folder);
-            if (a == null) { a = new Album(s.folder, false); map.put(s.folder, a); }
-            a.ids.add(s.id);
-        }
-        folderAlbums.addAll(map.values());
+        rebuildFolderAlbums();
 
         if (player == null) {
             long last = prefs.getLong("last", -1);
@@ -394,6 +447,237 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         refreshList();
         refresh();
         if (pendingAction != null) { String pa = pendingAction; pendingAction = null; runAction(pa); }
+        scanExtraFolders();
+    }
+
+    void rebuildFolderAlbums() {
+        Collections.sort(all, (a, b) -> a.title.compareToIgnoreCase(b.title));
+        folderAlbums.clear();
+        TreeMap<String, Album> map = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (Song s : all) {
+            Album a = map.get(s.folder);
+            if (a == null) { a = new Album(s.folder, false); map.put(s.folder, a); }
+            a.ids.add(s.id);
+        }
+        folderAlbums.addAll(map.values());
+    }
+
+    /** Reads folders the user added with "Add a folder", which can hold songs Android doesn't list. */
+    void scanExtraFolders() {
+        List<String> trees = extraTrees();
+        if (trees.isEmpty()) return;
+        final int gen = ++scanGen;
+        final Set<String> hidden = hiddenFolders();
+        final Set<String> known = new HashSet<>();
+        for (Song s : all) if (s.name != null) known.add(s.name.toLowerCase(Locale.ROOT) + "|" + s.size);
+        final boolean incShort = prefs.getBoolean("inc_short", false);
+        scanningExtra = true;
+        updateEmpty();
+        pool.execute(() -> {
+            List<Song> found = new ArrayList<>();
+            Map<String, Integer> counts = new HashMap<>();
+            for (String t : trees) {
+                try {
+                    Uri tree = Uri.parse(t);
+                    String rootId = android.provider.DocumentsContract.getTreeDocumentId(tree);
+                    String rootName = rootId.contains("/") ? rootId.substring(rootId.lastIndexOf('/') + 1)
+                            : rootId.contains(":") ? rootId.substring(rootId.indexOf(':') + 1) : rootId;
+                    if (rootName.isEmpty()) rootName = "Phone storage";
+                    walkTree(tree, rootId, rootName, found, known, hidden, counts, incShort, 0);
+                } catch (Exception ignored) { }
+            }
+            handler.post(() -> {
+                scanningExtra = false;
+                if (gen != scanGen) return;
+                for (Map.Entry<String, Integer> e : counts.entrySet()) {
+                    Integer n = allFolders.get(e.getKey());
+                    allFolders.put(e.getKey(), (n == null ? 0 : n) + e.getValue());
+                }
+                for (Song s : found) if (!byId.containsKey(s.id)) { all.add(s); byId.put(s.id, s); }
+                rebuildFolderAlbums();
+                if (player == null && cur() == null) {
+                    Song ls = byId.get(prefs.getLong("last", -1));
+                    if (ls != null) { queue = new ArrayList<>(all); qi = queue.indexOf(ls); prepare(false); }
+                }
+                refreshList();
+                refresh();
+            });
+        });
+    }
+
+    void walkTree(Uri tree, String docId, String folder, List<Song> out, Set<String> known, Set<String> hidden,
+                  Map<String, Integer> counts, boolean incShort, int depth) {
+        if (depth > 10) return;
+        Uri children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
+        String[] cols = {android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE};
+        List<String[]> dirs = new ArrayList<>();
+        try (Cursor c = getContentResolver().query(children, cols, null, null, null)) {
+            if (c == null) return;
+            while (c.moveToNext()) {
+                String id = c.getString(0), name = c.getString(1), mime = c.getString(2);
+                long size = c.isNull(3) ? 0 : c.getLong(3);
+                if (name == null) continue;
+                if (android.provider.DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    dirs.add(new String[]{id, name});
+                } else if ((mime != null && mime.startsWith("audio/")) || AUDIO_EXT.matcher(name).matches()) {
+                    Integer n = counts.get(folder);
+                    counts.put(folder, n == null ? 1 : n + 1);
+                    if (hidden.contains(folder.toLowerCase(Locale.ROOT))) continue;
+                    if (known.contains(name.toLowerCase(Locale.ROOT) + "|" + size)) continue; // already listed
+                    Song s = new Song();
+                    s.uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id);
+                    s.id = -(Math.abs((long) s.uri.toString().hashCode()) + 1);
+                    s.name = name;
+                    s.size = size;
+                    s.folder = folder;
+                    s.title = stripExt(name);
+                    s.artist = "Unknown artist";
+                    MediaMetadataRetriever r = new MediaMetadataRetriever();
+                    try {
+                        r.setDataSource(this, s.uri);
+                        String tt = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
+                        String ar = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                        String du = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                        if (tt != null && !tt.trim().isEmpty()) s.title = tt;
+                        if (ar != null && !ar.trim().isEmpty()) s.artist = ar;
+                        if (du != null) s.duration = Long.parseLong(du);
+                    } catch (Exception ignored) {
+                    } finally {
+                        try { r.release(); } catch (Exception ignored) { }
+                    }
+                    if (!incShort && s.duration > 0 && s.duration < 10000) continue;
+                    out.add(s);
+                }
+            }
+        } catch (Exception ignored) { }
+        for (String[] d : dirs) {
+            if (d[1].startsWith(".")) continue;
+            walkTree(tree, d[0], d[1], out, known, hidden, counts, incShort, depth + 1);
+        }
+    }
+
+    // ---------- "Find music" screen ----------
+    static final int PICK_FOLDER = 4242;
+
+    void showFindMusic() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(20), dp(20), dp(12));
+        box.setBackground(round(t.card, 24));
+        box.addView(label("Find music", t.ink, 20, true));
+        TextView sub = label("My Music looks through your whole phone. Untick folders you don't want to see.", t.mute, 14, false);
+        sub.setPadding(0, dp(2), 0, dp(12));
+        box.addView(sub);
+
+        final Set<String> hidden = hiddenFolders();
+        android.content.res.ColorStateList tint = android.content.res.ColorStateList.valueOf(t.acc);
+        if (allFolders.isEmpty()) box.addView(label(scanningExtra ? "Still looking…" : "No folders with songs found yet.", t.mute, 14, false));
+        for (Map.Entry<String, Integer> e : allFolders.entrySet()) {
+            android.widget.CheckBox cb = new android.widget.CheckBox(this);
+            cb.setText(e.getKey() + "  (" + e.getValue() + ")");
+            cb.setTextColor(t.ink);
+            cb.setTextSize(15);
+            cb.setButtonTintList(tint);
+            cb.setChecked(!hidden.contains(e.getKey().toLowerCase(Locale.ROOT)));
+            final String key = e.getKey().toLowerCase(Locale.ROOT);
+            cb.setOnCheckedChangeListener((b, on) -> { if (on) hidden.remove(key); else hidden.add(key); });
+            box.addView(cb);
+        }
+
+        TextView extraH = label("Extra folders", t.ink, 16, true);
+        extraH.setPadding(0, dp(16), 0, dp(2));
+        box.addView(extraH);
+        TextView extraSub = label("Add a folder to find songs Android doesn't show, like ones saved by downloader apps.", t.mute, 13, false);
+        extraSub.setPadding(0, 0, 0, dp(6));
+        box.addView(extraSub);
+        final List<String> trees = extraTrees();
+        final LinearLayout treeList = new LinearLayout(this);
+        treeList.setOrientation(LinearLayout.VERTICAL);
+        box.addView(treeList);
+        Runnable[] drawTrees = new Runnable[1];
+        drawTrees[0] = () -> {
+            treeList.removeAllViews();
+            for (String tr : new ArrayList<>(trees)) {
+                LinearLayout row = new LinearLayout(this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                String nm;
+                try { nm = android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(tr)).replace("primary:", "Phone › ").replace("/", " › "); }
+                catch (Exception ex) { nm = tr; }
+                TextView tv = label("📁  " + nm, t.ink, 14, false);
+                row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+                TextView x = label("✕", t.mute, 18, false);
+                x.setPadding(dp(12), dp(8), dp(4), dp(8));
+                x.setOnClickListener(v -> {
+                    trees.remove(tr);
+                    try { getContentResolver().releasePersistableUriPermission(Uri.parse(tr), Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
+                    drawTrees[0].run();
+                });
+                row.addView(x);
+                treeList.addView(row);
+            }
+        };
+        drawTrees[0].run();
+
+        final AlertDialog[] dlg = new AlertDialog[1];
+        Button add = pill("＋ Add a folder", false);
+        add.setOnClickListener(v -> {
+            saveHidden(hidden);
+            saveTrees(trees);
+            if (dlg[0] != null) dlg[0].dismiss();
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try { startActivityForResult(i, PICK_FOLDER); } catch (Exception ignored) { }
+        });
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(-2, dp(42));
+        ap.setMargins(0, dp(6), 0, dp(8));
+        box.addView(add, ap);
+
+        android.widget.CheckBox sys = new android.widget.CheckBox(this);
+        sys.setText("Include ringtones and notification sounds");
+        sys.setTextColor(t.ink);
+        sys.setButtonTintList(tint);
+        sys.setChecked(prefs.getBoolean("inc_system", false));
+        box.addView(sys);
+        android.widget.CheckBox shortC = new android.widget.CheckBox(this);
+        shortC.setText("Include short clips (under 10 seconds)");
+        shortC.setTextColor(t.ink);
+        shortC.setButtonTintList(tint);
+        shortC.setChecked(prefs.getBoolean("inc_short", false));
+        box.addView(shortC);
+
+        Button done = pill("Done", true);
+        LinearLayout.LayoutParams dpm = new LinearLayout.LayoutParams(-1, dp(46));
+        dpm.setMargins(0, dp(14), 0, 0);
+        box.addView(done, dpm);
+        done.setOnClickListener(v -> {
+            saveHidden(hidden);
+            saveTrees(trees);
+            prefs.edit().putBoolean("inc_system", sys.isChecked()).putBoolean("inc_short", shortC.isChecked()).apply();
+            if (dlg[0] != null) dlg[0].dismiss();
+            loadSongs();
+        });
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        dlg[0] = new AlertDialog.Builder(this).setView(scroll).create();
+        dlg[0].show();
+        if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != PICK_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;
+        Uri tree = data.getData();
+        try { getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
+        List<String> trees = extraTrees();
+        if (!trees.contains(tree.toString())) trees.add(tree.toString());
+        saveTrees(trees);
+        loadSongs();
+        showFindMusic();
     }
 
     List<Song> songsOf(Album a) {
@@ -436,7 +720,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     void updateEmpty() {
         if (countView != null) countView.setText(!loaded ? "Looking for songs…"
                 : all.size() + (all.size() == 1 ? " song" : " songs") + "  ·  " + favs.size() + " ♥  ·  "
-                + (userAlbums.size() + folderAlbums.size()) + " albums");
+                + (userAlbums.size() + folderAlbums.size()) + " albums" + (scanningExtra ? "  ·  looking for more…" : ""));
         if (emptyView == null) return;
         String msg = null;
         if (noPermission) msg = "My Music needs permission to find the songs on your phone.\n\nTap here to allow it.";
@@ -921,9 +1205,11 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         b.setStateListAnimator(null);
         b.setBackground(filled ? grad(t.acc2, t.acc, 20) : round(t.card, 20));
         b.setMinHeight(0); b.setMinimumHeight(0); b.setMinWidth(0); b.setMinimumWidth(0);
-        b.setPadding(dp(14), 0, dp(14), 0);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(40));
-        lp.setMargins(dp(8), 0, 0, 0);
+        boolean icon = text.length() <= 2;
+        b.setPadding(icon ? 0 : dp(14), 0, icon ? 0 : dp(14), 0);
+        if (icon) b.setTextSize(17);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(icon ? dp(40) : -2, dp(40));
+        lp.setMargins(dp(icon ? 6 : 8), 0, 0, 0);
         b.setLayoutParams(lp);
         return b;
     }
@@ -975,17 +1261,26 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.addView(label(greeting(), t.mute, 13, false));
-        titles.addView(label("My Music", t.ink, 28, true));
+        TextView appTitle = label("My Music", t.ink, 28, true);
+        appTitle.setSingleLine(true);
+        appTitle.setEllipsize(TextUtils.TruncateAt.END);
+        titles.addView(appTitle);
         top.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
-        Button layoutBtn = pill(grid ? "☰ List" : "▦ Grid", false);
-        Button themeBtn = pill("● Theme", false);
+        Button layoutBtn = pill(grid ? "☰" : "▦", false);
+        layoutBtn.setContentDescription(grid ? "List view" : "Grid view");
+        Button themeBtn = pill("◐", false);
+        themeBtn.setContentDescription("Theme");
         themeBtn.setTextColor(t.acc);
         Button recentBtn = pill("◷", false);
         recentBtn.setContentDescription("Recently played");
         recentBtn.setOnClickListener(v -> setMode(RECENT));
+        Button findBtn = pill("⚙", false);
+        findBtn.setContentDescription("Find music");
+        findBtn.setOnClickListener(v -> showFindMusic());
         top.addView(recentBtn);
         top.addView(layoutBtn);
         top.addView(themeBtn);
+        top.addView(findBtn);
         header.addView(top);
 
         countView = label("", t.mute, 12, false);
@@ -1162,7 +1457,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             listView.setAdapter(songAdapter);
             listView.setOnItemClickListener((parent, view, pos, id) -> {
                 Song s = shown.get(pos);
-                if (s == cur() && player != null) toggle(); else playList(shown, pos);
+                if (cur() != null && s.id == cur().id && player != null) toggle(); else playList(shown, pos);
             });
             listView.setOnItemLongClickListener((parent, view, pos, id) -> { songMenu(shown.get(pos)); return true; });
             content.addView(listView);
@@ -1433,7 +1728,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             h.setOnClickListener(v -> toggleFav(s));
         }
 
-        boolean isCurrent(Song s) { return cur() == s; }
+        boolean isCurrent(Song s) { Song c = cur(); return c != null && c.id == s.id; }
     }
 
     class AlbumAdapter extends BaseAdapter {
