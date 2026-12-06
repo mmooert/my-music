@@ -16,7 +16,7 @@ jobs:
           python-version: '3.12'
       - run: python lookup.py
         env:
-          ACOUSTID_KEY: ${{ secrets.ACOUSTID_KEY }}
+          ACOUSTID_KEY: ${{ secrets.ACOUSTID_KEY || vars.ACOUSTID_KEY || secrets.ACOUSTID || vars.ACOUSTID }}
       - name: Save results
         run: |
           git config user.name "covers-bot"
