@@ -122,6 +122,23 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             new Theme("Bubblegum (light)", "#FFF0FA", "#FFFFFF", "#3A1030", "#93708A", "#E83FA6", "#8F7CFF", true),
     };
 
+    /** Which look goes with each style folder (the same styles the auto-organizer uses). */
+    static final Map<String, Integer> GENRE_THEMES = new HashMap<>();
+    static {
+        GENRE_THEMES.put("Anime, Games & Soundtracks", 15); // Retro arcade
+        GENRE_THEMES.put("Dreamy & Shoegaze", 3);           // Purple haze
+        GENRE_THEMES.put("Espanol", 4);                     // Gold
+        GENRE_THEMES.put("Goth & Darkwave", 12);            // Cherry
+        GENRE_THEMES.put("Indie & Alternative", 10);        // Forest
+        GENRE_THEMES.put("International & Classics", 13);   // Coffee
+        GENRE_THEMES.put("Metal", 14);                      // Steel
+        GENRE_THEMES.put("Pop & Dance", 8);                 // Neon night
+        GENRE_THEMES.put("Rap & Hip-Hop", 1);               // Midnight green
+        GENRE_THEMES.put("Rock", 11);                       // Lava
+        GENRE_THEMES.put("Slowed, Hardstyle & Edits", 9);   // Galaxy
+        GENRE_THEMES.put("Soul, Funk & Chill", 0);          // Sunset
+    }
+
     Theme t = THEMES[0];
     float textScale = 1f;
     Bitmap bgBitmap;
@@ -153,7 +170,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     // ---------- playback ----------
     List<Song> queue = new ArrayList<>();
+    /** The queue in its normal (not shuffled) order, so turning shuffle off puts it back. */
+    List<Song> original = new ArrayList<>();
     int qi = -1;
+    /** True while the ↑↓ buttons are showing to move songs around in Favorites or your own album. */
+    boolean reorder = false;
+    /** A genre colour change waiting until you leave a game. */
+    boolean themePending = false;
+    Song deleting;
+    static final int DELETE_REQ = 4247;
     boolean shuffle = false, repeat = false, loaded = false, noPermission = false;
     String query = "";
     MediaPlayer player;
@@ -305,6 +330,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         recent.remove(id);
         recent.add(0, id);
         while (recent.size() > 60) recent.remove(recent.size() - 1);
+        saveRecent();
+    }
+
+    void saveRecent() {
         StringBuilder b = new StringBuilder();
         for (Long r : recent) { if (b.length() > 0) b.append(','); b.append(r); }
         prefs.edit().putString("recent", b.toString()).apply();
@@ -460,7 +489,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (player == null) {
             long last = prefs.getLong("last", -1);
             Song ls = byId.get(last);
-            if (ls != null) { queue = new ArrayList<>(all); qi = queue.indexOf(ls); prepare(false); }
+            if (ls != null) { queue = new ArrayList<>(all); original = new ArrayList<>(all); qi = queue.indexOf(ls); prepare(false); }
         }
         refreshList();
         refresh();
@@ -470,6 +499,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     void rebuildFolderAlbums() {
+        styleCache.clear();
+        known = null;
         Collections.sort(all, (a, b) -> a.title.compareToIgnoreCase(b.title));
         folderAlbums.clear();
         TreeMap<String, Album> map = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
@@ -624,7 +655,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 rebuildFolderAlbums();
                 if (player == null && cur() == null) {
                     Song ls = byId.get(prefs.getLong("last", -1));
-                    if (ls != null) { queue = new ArrayList<>(all); qi = queue.indexOf(ls); prepare(false); }
+                    if (ls != null) { queue = new ArrayList<>(all); original = new ArrayList<>(all); qi = queue.indexOf(ls); prepare(false); }
                 }
                 refreshList();
                 refresh();
@@ -744,9 +775,22 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         return "Not sure";
     }
 
-    /** Finds songs outside Music/o (and ones still in Not sure) and works out where each one goes. */
-    void planOrganize(boolean includeNotSure) {
-        orgSongs.clear(); orgStyles.clear();
+    final Map<Long, String> styleCache = new HashMap<>();
+    Map<String, Map<String, Integer>> known;
+
+    /** The song's style: its Music/o folder if it's sorted, otherwise a good guess. */
+    String styleOf(Song s) {
+        String c = styleCache.get(s.id);
+        if (c != null) return c;
+        String f = styleFolderOf(s);
+        String st = f != null && !f.isEmpty() && !f.equals("Not sure") ? f : guessStyle(s, knownStyles());
+        styleCache.put(s.id, st);
+        return st;
+    }
+
+    /** Which style folders each artist's songs are already in. */
+    Map<String, Map<String, Integer>> knownStyles() {
+        if (known != null) return known;
         Map<String, Map<String, Integer>> known = new HashMap<>();
         for (Song s : all) {
             String f = styleFolderOf(s);
@@ -757,6 +801,14 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             if (m == null) { m = new HashMap<>(); known.put(ar, m); }
             Integer n = m.get(f); m.put(f, n == null ? 1 : n + 1);
         }
+        this.known = known;
+        return known;
+    }
+
+    /** Finds songs outside Music/o (and ones still in Not sure) and works out where each one goes. */
+    void planOrganize(boolean includeNotSure) {
+        orgSongs.clear(); orgStyles.clear();
+        Map<String, Map<String, Integer>> known = knownStyles();
         for (Song s : all) {
             if (s.path == null || s.id < 0) continue;
             String f = styleFolderOf(s);
@@ -847,6 +899,26 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         Theme b = THEMES[Math.max(0, Math.min(ti, THEMES.length - 1))];
         int a = prefs.getInt("accent", 0);
         return a == 0 ? b : new Theme(b, a, shiftHue(a, 32f));
+    }
+
+    boolean genreThemes() { return prefs.getBoolean("genre_theme", true); }
+
+    /** The look for right now: the playing song's genre look, or your chosen one. */
+    Theme songTheme() {
+        Song s = cur();
+        if (!genreThemes() || s == null) return makeTheme();
+        Integer i = GENRE_THEMES.get(styleOf(s));
+        return i == null ? makeTheme() : THEMES[i];
+    }
+
+    /** Switches the colours when a song of another genre starts. */
+    void applySongTheme() {
+        if (nowTitle == null) return;
+        if (mode == GAME) { themePending = true; return; }
+        Theme n = songTheme();
+        if (n.name.equals(t.name) && n.acc == t.acc && n.bg == t.bg) return;
+        t = n;
+        buildUi();
     }
 
     int gridCols() { return grid ? prefs.getInt("cols", 2) : 2; }
@@ -961,7 +1033,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     .putInt("accent", accent[0]).putFloat("text_scale", scale[0])
                     .putInt("cols", cols[0]).putInt("bg_dim", dim.getProgress()).apply();
             textScale = scale[0];
-            t = makeTheme();
+            t = songTheme();
             if (dlg[0] != null) dlg[0].dismiss();
             buildUi();
         });
@@ -971,7 +1043,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(reset, rpm);
         reset.setOnClickListener(v -> {
             prefs.edit().remove("app_name").remove("accent").remove("text_scale").remove("cols").remove("bg_uri").remove("bg_dim").apply();
-            textScale = 1f; bgBitmap = null; t = makeTheme();
+            textScale = 1f; bgBitmap = null; t = songTheme();
             if (dlg[0] != null) dlg[0].dismiss();
             buildUi();
         });
@@ -1094,9 +1166,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         h.add(editKey(s));
         prefs.edit().putStringSet("hidden_songs", h).apply();
         hiddenSongs = h;
-        boolean wasCur = cur() != null && cur().id == s.id;
-        all.remove(s); byId.remove(s.id); queue.remove(s);
-        if (wasCur) { if (player != null) { player.release(); player = null; } qi = Math.min(qi, queue.size() - 1); }
+        all.remove(s); byId.remove(s.id);
+        dropFromQueue(s);
         rebuildFolderAlbums();
         refreshList();
         refresh();
@@ -1213,7 +1284,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             saveTrees(trees);
             if (dlg[0] != null) dlg[0].dismiss();
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             try { startActivityForResult(i, PICK_FOLDER); } catch (Exception ignored) { }
         });
         LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(-2, dp(42));
@@ -1286,10 +1357,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == ORGANIZE) { if (res == RESULT_OK) finishOrganize(); return; }
+        if (req == DELETE_REQ) { onDeleteAllowed(res); return; }
         if (req == PICK_COVER || req == PICK_FILE || req == PICK_BG) { onPicked(req, res, data); return; }
         if (req != PICK_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;
         Uri tree = data.getData();
-        try { getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
+        try {
+            getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (Exception e) {
+            try { getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
+        }
         List<String> trees = extraTrees();
         if (!trees.contains(tree.toString())) trees.add(tree.toString());
         saveTrees(trees);
@@ -1367,9 +1443,41 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     void playList(List<Song> list, int index) {
         if (list.isEmpty()) return;
+        original = new ArrayList<>(list);
         queue = new ArrayList<>(list);
-        qi = index;
+        qi = Math.max(0, Math.min(index, queue.size() - 1));
+        if (shuffle) shuffleRest();
         prepare(true);
+    }
+
+    /** Shuffle = a real mixed-up order: the song playing goes first, the rest get mixed. "Up next" shows that order. */
+    void shuffleRest() {
+        Song c = cur();
+        if (c == null) return;
+        List<Song> rest = new ArrayList<>(queue);
+        rest.remove(qi);
+        Collections.shuffle(rest, random);
+        queue = new ArrayList<>();
+        queue.add(c);
+        queue.addAll(rest);
+        qi = 0;
+    }
+
+    void setShuffle(boolean on) {
+        shuffle = on;
+        prefs.edit().putBoolean("shuffle", on).apply();
+        Song c = cur();
+        if (c == null) return;
+        if (on) {
+            if (original.isEmpty()) original = new ArrayList<>(queue);
+            shuffleRest();
+        } else if (!original.isEmpty()) {
+            // songs added with "Play next/last" stay in the queue too
+            List<Song> back = new ArrayList<>(original);
+            for (Song s : queue) if (!back.contains(s)) back.add(s);
+            queue = back;
+            qi = Math.max(0, queue.indexOf(c));
+        }
     }
 
     void prepare(boolean start) {
@@ -1393,12 +1501,21 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
         player.setOnCompletionListener(mp -> {
             if (repeat) { mp.seekTo(0); mp.start(); refresh(); }
-            else next();
+            else if (qi >= queue.size() - 1) {
+                // end of the album/list: stay on the last song so you can go back and hear it again
+                atEnd = true;
+                refresh();
+            } else next();
         });
+        atEnd = false;
         if (start) { player.start(); addRecent(s.id); }
         prefs.edit().putLong("last", s.id).apply();
         refresh();
+        applySongTheme();
     }
+
+    /** True after the last song of the list finished (nothing more to play). */
+    boolean atEnd = false;
 
     boolean isPlaying() {
         try { return player != null && player.isPlaying(); } catch (Exception e) { return false; }
@@ -1410,22 +1527,34 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             else if (!all.isEmpty()) playList(all, 0);
             return;
         }
-        if (player.isPlaying()) player.pause(); else player.start();
+        if (player.isPlaying()) player.pause();
+        else {
+            if (atEnd) { atEnd = false; player.seekTo(0); }
+            player.start();
+        }
         refresh();
     }
 
     public void next() {
         if (queue.isEmpty()) return;
-        if (shuffle && queue.size() > 1) {
-            int n; do n = random.nextInt(queue.size()); while (n == qi);
-            qi = n;
-        } else qi = (qi + 1) % queue.size();
+        qi = (qi + 1) % queue.size();
         prepare(true);
     }
 
     public void prev() {
-        if (player != null && player.getCurrentPosition() > 3000) { player.seekTo(0); return; }
         if (queue.isEmpty()) return;
+        int pos = 0;
+        try { if (player != null) pos = player.getCurrentPosition(); } catch (Exception ignored) { }
+        // A finished list counts as "just ended": ⏮ goes back into the last song instead of to the start
+        if (atEnd && player != null) {
+            atEnd = false;
+            int d = player.getDuration();
+            player.seekTo(Math.max(0, d - 15000));
+            player.start();
+            refresh();
+            return;
+        }
+        if (player != null && pos > 3000) { player.seekTo(0); return; }
         qi = (qi - 1 + queue.size()) % queue.size();
         prepare(true);
     }
@@ -1443,7 +1572,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (nowTitle == null) return;
         Song s = cur();
         nowTitle.setText(s == null ? "Nothing playing" : s.title);
-        nowArtist.setText(s == null ? "Tap a song to start" : s.artist);
+        String style = s != null && genreThemes() ? styleOf(s) : null;
+        nowArtist.setText(s == null ? "Tap a song to start"
+                : s.artist + (style != null && GENRE_THEMES.containsKey(style) ? "  ·  " + style : ""));
         boolean playing = isPlaying();
         playBtn.setText(playing ? "❚❚" : "▶");
         record.setSpinning(playing);
@@ -1634,18 +1765,226 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 setMode(SONGS); if (search != null) search.setText(s.artist);
             });
         }
-        items.add("▶  Play next");
-        acts.add(() -> {
-            if (cur() == null) { playList(Collections.singletonList(s), 0); return; }
-            queue.add(qi + 1, s);
-        });
+        items.add("⤵  Play next");
+        acts.add(() -> playNext(s));
+        items.add("⤓  Play last");
+        acts.add(() -> playLast(s));
         if (mode == ALBUM && openAlbum != null && openAlbum.user) {
             items.add("✕  Remove from this album");
             acts.add(() -> { openAlbum.ids.remove(s.id); saveAlbums(); refreshList(); });
         }
+        items.add("🗑  Delete from phone…");
+        acts.add(() -> confirmDelete(s));
         dialog().setTitle(s.title)
                 .setItems(items.toArray(new String[0]), (d, w) -> acts.get(w).run())
                 .show();
+    }
+
+    // ---------- up next (the queue) ----------
+    void playNext(Song s) {
+        if (cur() == null) { playList(Collections.singletonList(s), 0); return; }
+        int at = queue.indexOf(s);
+        if (at == qi) { toast("That song is playing now"); return; }
+        if (at >= 0) { queue.remove(at); if (at < qi) qi--; }
+        queue.add(qi + 1, s);
+        toast("Plays next: " + s.title);
+    }
+
+    void playLast(Song s) {
+        if (cur() == null) { playList(Collections.singletonList(s), 0); return; }
+        int at = queue.indexOf(s);
+        if (at == qi) { toast("That song is playing now"); return; }
+        if (at >= 0) { queue.remove(at); if (at < qi) qi--; }
+        queue.add(s);
+        atEnd = false;
+        toast("Plays last: " + s.title);
+    }
+
+    /** Takes a song out of the queue without messing up which song is playing. */
+    void dropFromQueue(Song s) {
+        original.remove(s);
+        int i = queue.indexOf(s);
+        if (i < 0) return;
+        boolean wasCur = i == qi;
+        queue.remove(i);
+        if (i < qi) qi--;
+        if (wasCur) {
+            if (player != null) { player.release(); player = null; }
+            if (queue.isEmpty()) qi = -1;
+            else { qi = Math.min(qi, queue.size() - 1); prepare(false); }
+        }
+    }
+
+    void toast(String msg) { android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show(); }
+
+    /** "Up next": the songs coming after this one. Tap to jump, ↑↓ to change the order, ✕ to take out. */
+    void showQueue() {
+        if (cur() == null) { toast("Nothing playing yet"); return; }
+        final AlertDialog[] dlg = new AlertDialog[1];
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(18), dp(16), dp(10));
+        box.setBackground(round(t.card, 24));
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        Runnable[] fill = new Runnable[1];
+        fill[0] = () -> {
+            box.removeAllViews();
+            list.removeAllViews();
+            box.addView(label("Up next", t.ink, 20, true));
+            Song c = cur();
+            if (c == null) { if (dlg[0] != null) dlg[0].dismiss(); return; }
+            TextView nowL = label("Now: " + c.title, t.acc, 14, true);
+            nowL.setSingleLine(true);
+            nowL.setEllipsize(TextUtils.TruncateAt.END);
+            nowL.setPadding(0, dp(4), 0, dp(8));
+            box.addView(nowL);
+            int left = queue.size() - qi - 1;
+            if (left <= 0) {
+                TextView e = label("Nothing after this song.\nLong-press any song → \"Play next\" or \"Play last\".", t.mute, 14, false);
+                e.setPadding(0, dp(8), 0, dp(12));
+                box.addView(e);
+            }
+            int shownMax = Math.min(queue.size(), qi + 1 + 150);
+            for (int i = qi + 1; i < shownMax; i++) {
+                final int idx = i;
+                Song s = queue.get(i);
+                LinearLayout row = new LinearLayout(this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(6), dp(4), 0, dp(4));
+                TextView num = label(String.valueOf(i - qi), t.mute, 13, false);
+                num.setGravity(Gravity.CENTER);
+                row.addView(num, new LinearLayout.LayoutParams(dp(26), -2));
+                LinearLayout texts = new LinearLayout(this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                TextView ti = label(s.title, t.ink, 15, false);
+                ti.setSingleLine(true); ti.setEllipsize(TextUtils.TruncateAt.END);
+                TextView ar = label(s.artist, t.mute, 12, false);
+                ar.setSingleLine(true); ar.setEllipsize(TextUtils.TruncateAt.END);
+                texts.addView(ti); texts.addView(ar);
+                texts.setOnClickListener(v -> { qi = idx; prepare(true); fill[0].run(); });
+                row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+                TextView up = arrow("↑", idx > qi + 1, () -> { Collections.swap(queue, idx, idx - 1); fill[0].run(); });
+                TextView down = arrow("↓", idx < queue.size() - 1, () -> { Collections.swap(queue, idx, idx + 1); fill[0].run(); });
+                TextView x = arrow("✕", true, () -> { queue.remove(idx); fill[0].run(); });
+                row.addView(up); row.addView(down); row.addView(x);
+                list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+            if (queue.size() > shownMax) list.addView(label("…and " + (queue.size() - shownMax) + " more", t.mute, 13, false));
+            ScrollView sc = new ScrollView(this);
+            sc.addView(list);
+            box.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1f));
+            LinearLayout btns = new LinearLayout(this);
+            btns.setPadding(0, dp(10), 0, 0);
+            if (left > 0) {
+                Button clear = pill("Clear up next", false);
+                clear.setOnClickListener(v -> {
+                    while (queue.size() > qi + 1) queue.remove(queue.size() - 1);
+                    fill[0].run();
+                });
+                btns.addView(clear, new LinearLayout.LayoutParams(0, dp(42), 1f));
+            }
+            Button done = pill("Done", true);
+            LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(0, dp(42), 1f);
+            dl.setMargins(left > 0 ? dp(8) : 0, 0, 0, 0);
+            done.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); });
+            btns.addView(done, dl);
+            box.addView(btns);
+        };
+        fill[0].run();
+        FrameLayout frame = new FrameLayout(this);
+        frame.addView(box, new FrameLayout.LayoutParams(-1, (int) (getResources().getDisplayMetrics().heightPixels * 0.7f)));
+        dlg[0] = new AlertDialog.Builder(this).setView(frame).create();
+        dlg[0].show();
+        if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    }
+
+    TextView arrow(String text, boolean enabled, Runnable act) {
+        TextView v = label(text, enabled ? t.ink : withAlpha(t.mute, 70), 18, true);
+        v.setGravity(Gravity.CENTER);
+        v.setFocusable(false);
+        if (enabled) v.setOnClickListener(x -> act.run());
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(42)));
+        return v;
+    }
+
+    // ---------- delete for good ----------
+    void confirmDelete(Song s) {
+        dialog().setTitle("Delete \"" + s.title + "\"?")
+                .setMessage("The file gets deleted from your phone for good. It can't be undone.")
+                .setPositiveButton("Delete", (d, w) -> startDelete(s))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    Uri mediaUri(Song s) {
+        Uri col = Build.VERSION.SDK_INT >= 29 ? MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                : MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+        return ContentUris.withAppendedId(col, s.id);
+    }
+
+    void startDelete(Song s) {
+        deleting = s;
+        if (s.id < 0) {
+            // a song from a folder you added: delete it straight through that folder
+            boolean ok = false;
+            try { ok = android.provider.DocumentsContract.deleteDocument(getContentResolver(), s.uri); } catch (Exception ignored) { }
+            if (ok) finishDelete(true);
+            else toast("Couldn't delete it. Remove and add its folder again in ⚙, then try again.");
+            return;
+        }
+        Uri u = mediaUri(s);
+        if (cur() == s && player != null) { player.release(); player = null; } // let go of the file first
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), Collections.singletonList(u));
+                startIntentSenderForResult(pi.getIntentSender(), DELETE_REQ, null, 0, 0, 0);
+            } catch (Exception e) { toast("Couldn't ask to delete the song"); }
+            return;
+        }
+        if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 2);
+            toast("Allow it, then delete again");
+            return;
+        }
+        try {
+            finishDelete(getContentResolver().delete(u, null, null) > 0);
+        } catch (SecurityException e) {
+            if (Build.VERSION.SDK_INT >= 29 && e instanceof android.app.RecoverableSecurityException) {
+                try {
+                    startIntentSenderForResult(((android.app.RecoverableSecurityException) e).getUserAction().getActionIntent().getIntentSender(),
+                            DELETE_REQ, null, 0, 0, 0);
+                    return;
+                } catch (Exception ignored) { }
+            }
+            finishDelete(false);
+        } catch (Exception e) { finishDelete(false); }
+    }
+
+    void onDeleteAllowed(int res) {
+        Song s = deleting;
+        if (s == null) return;
+        if (res != RESULT_OK) { deleting = null; if (cur() == s && player == null) prepare(false); return; }
+        if (Build.VERSION.SDK_INT >= 30) { finishDelete(true); return; }
+        // Android 10: allowed now, so delete it for real
+        try { finishDelete(getContentResolver().delete(mediaUri(s), null, null) > 0); } catch (Exception e) { finishDelete(false); }
+    }
+
+    void finishDelete(boolean ok) {
+        Song s = deleting;
+        deleting = null;
+        if (s == null) return;
+        if (!ok) { toast("Couldn't delete \"" + s.title + "\""); if (cur() == s && player == null) prepare(false); return; }
+        all.remove(s); byId.remove(s.id);
+        if (favs.remove(s.id)) saveFavs();
+        if (recent.remove(s.id)) saveRecent();
+        boolean albumsChanged = false;
+        for (Album a : userAlbums) albumsChanged |= a.ids.remove(s.id);
+        if (albumsChanged) saveAlbums();
+        dropFromQueue(s);
+        rebuildFolderAlbums();
+        refreshList();
+        refresh();
+        toast("Deleted \"" + s.title + "\"");
     }
 
     void pickAlbum(Song s) {
@@ -1876,6 +2215,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     // ---------- the screen ----------
     void buildUi() {
+        int keepPos = listView != null && (mode == SONGS || mode == FAVS || mode == ALBUM || mode == RECENT || mode == ALBUMS)
+                ? listView.getFirstVisiblePosition() : 0;
         if (record != null) record.setSpinning(false);
         applyWindowColors();
 
@@ -1984,6 +2325,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             setContentView(frame);
         } else setContentView(root);
         setMode(mode == GAME ? GAMES : mode);
+        if (keepPos > 0 && listView != null) listView.setSelection(keepPos);
         refresh();
     }
 
@@ -2015,6 +2357,11 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         nowTexts.addView(nowTitle);
         nowTexts.addView(nowArtist);
         nowRow.addView(nowTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView queueBtn = label("☰", t.mute, 22, false);
+        queueBtn.setGravity(Gravity.CENTER);
+        queueBtn.setContentDescription("Up next");
+        queueBtn.setOnClickListener(v -> showQueue());
+        nowRow.addView(queueBtn, new LinearLayout.LayoutParams(dp(40), dp(44)));
         nowHeart = label("♡", t.mute, 24, false);
         nowHeart.setGravity(Gravity.CENTER);
         nowHeart.setOnClickListener(v -> { Song s = cur(); if (s != null) toggleFav(s); });
@@ -2032,6 +2379,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             public void onStartTrackingTouch(SeekBar b) { userSeeking = true; }
             public void onStopTrackingTouch(SeekBar b) {
                 if (player != null) player.seekTo(b.getProgress());
+                atEnd = false;
                 userSeeking = false;
                 updateSession();
             }
@@ -2052,7 +2400,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         ctl.addView(timeDur, new LinearLayout.LayoutParams(0, -2, 1f));
         panel.addView(ctl);
 
-        shufBtn.setOnClickListener(v -> { shuffle = !shuffle; prefs.edit().putBoolean("shuffle", shuffle).apply(); refresh(); });
+        shufBtn.setOnClickListener(v -> { setShuffle(!shuffle); refresh(); });
         repBtn.setOnClickListener(v -> { repeat = !repeat; prefs.edit().putBoolean("repeat", repeat).apply(); refresh(); });
         prevBtn.setOnClickListener(v -> prev());
         nextBtn.setOnClickListener(v -> next());
@@ -2092,6 +2440,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     void setMode(int m) {
         if (gameCleanup != null && m != GAME) { gameCleanup.run(); gameCleanup = null; }
+        if (themePending && m != GAME) { themePending = false; handler.post(this::applySongTheme); }
+        if (m != mode) reorder = false;
         if (m != mode && m != ALBUM && m != GAME && !query.isEmpty()) {
             query = "";
             if (search != null) search.setText("");
@@ -2104,7 +2454,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         search.setHint(m == ALBUMS ? "Search albums" : m == RECENT ? "Search recently played" : m == FAVS ? "Search favorites"
                 : m == ALBUM ? "Search this album" : "Search songs, artists, albums");
         if (m == SONGS || m == FAVS || m == ALBUM || m == RECENT) {
-            listView = newGrid(grid ? prefs.getInt("cols", 2) : 1);
+            listView = newGrid(grid && !reorder ? prefs.getInt("cols", 2) : 1);
             songAdapter = new SongAdapter();
             listView.setAdapter(songAdapter);
             listView.setOnItemClickListener((parent, view, pos, id) -> {
@@ -2180,6 +2530,17 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             List<Song> l = barList();
             if (!l.isEmpty()) playList(l, 0);
         });
+        if (canReorder()) {
+            Button move = pill(reorder ? "✓" : "⇅", reorder);
+            move.setContentDescription(reorder ? "Done moving" : "Move songs around");
+            move.setOnClickListener(v -> {
+                reorder = !reorder;
+                if (reorder && !query.isEmpty()) { query = ""; if (search != null) search.setText(""); }
+                if (reorder) toast("Use ↑ ↓ to move songs. Tap ✓ when done.");
+                setMode(mode);
+            });
+            bar.addView(move);
+        }
         bar.addView(shuf);
         bar.addView(play);
         if (mode == ALBUM && openAlbum != null && openAlbum.user) {
@@ -2187,6 +2548,29 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             more.setOnClickListener(v -> renameOrDelete(openAlbum));
             bar.addView(more);
         }
+    }
+
+    boolean canReorder() { return mode == FAVS || (mode == ALBUM && openAlbum != null && openAlbum.user); }
+
+    /** Moves a song one place up (-1) or down (+1) in Favorites or your own album. */
+    void moveShown(int i, int dir) {
+        int j = i + dir;
+        if (i < 0 || j < 0 || i >= shown.size() || j >= shown.size()) return;
+        long a = shown.get(i).id, b = shown.get(j).id;
+        if (mode == FAVS) {
+            List<Long> ids = new ArrayList<>(favs);
+            int ia = ids.indexOf(a), ib = ids.indexOf(b);
+            if (ia < 0 || ib < 0) return;
+            Collections.swap(ids, ia, ib);
+            favs.clear(); favs.addAll(ids);
+            saveFavs();
+        } else if (mode == ALBUM && openAlbum != null && openAlbum.user) {
+            int ia = openAlbum.ids.indexOf(a), ib = openAlbum.ids.indexOf(b);
+            if (ia < 0 || ib < 0) return;
+            Collections.swap(openAlbum.ids, ia, ib);
+            saveAlbums();
+        }
+        refreshList();
     }
 
     Button ctlButton(String text, int size, boolean big) {
@@ -2230,7 +2614,31 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout.LayoutParams cpl = new LinearLayout.LayoutParams(-1, dp(44));
         cpl.setMargins(0, 0, 0, dp(10));
         box.addView(custom, cpl);
-        final int curIdx = prefs.getInt("theme", 0);
+        final boolean genreOn = genreThemes();
+        LinearLayout gRow = new LinearLayout(this);
+        gRow.setGravity(Gravity.CENTER_VERTICAL);
+        gRow.setPadding(dp(10), dp(10), dp(10), dp(10));
+        gRow.setBackground(round(genreOn ? withAlpha(t.acc, 40) : withAlpha(t.ink, 12), 16));
+        TextView gIcon = label("🎵", t.ink, 22, false);
+        gIcon.setGravity(Gravity.CENTER);
+        gRow.addView(gIcon, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        LinearLayout gTexts = new LinearLayout(this);
+        gTexts.setOrientation(LinearLayout.VERTICAL);
+        gTexts.setPadding(dp(14), 0, 0, 0);
+        gTexts.addView(label("Match the song's genre", t.ink, 16, genreOn));
+        gTexts.addView(label("Colours change with each song: Metal, Rock, Pop…", t.mute, 12, false));
+        gRow.addView(gTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        gRow.addView(label(genreOn ? "✓" : "", t.acc, 18, true));
+        gRow.setOnClickListener(v -> {
+            prefs.edit().putBoolean("genre_theme", !genreOn).apply();
+            t = songTheme();
+            if (dlg[0] != null) dlg[0].dismiss();
+            buildUi();
+        });
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, -2);
+        gl.setMargins(0, 0, 0, dp(10));
+        box.addView(gRow, gl);
+        final int curIdx = genreOn ? -1 : prefs.getInt("theme", 0);
         for (int i = 0; i < THEMES.length; i++) {
             final int idx = i;
             Theme th = THEMES[i];
@@ -2253,7 +2661,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
             if (i == curIdx) row.addView(label("✓", t.acc, 18, true));
             row.setOnClickListener(v -> {
-                prefs.edit().putInt("theme", idx).apply();
+                prefs.edit().putInt("theme", idx).putBoolean("genre_theme", false).apply();
                 t = makeTheme();
                 if (dlg[0] != null) dlg[0].dismiss();
                 buildUi();
@@ -2281,7 +2689,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         public long getItemId(int i) { return shown.get(i).id; }
 
         public View getView(int i, View convert, ViewGroup parent) {
-            return grid ? gridItem(i, convert) : listItem(i, convert);
+            return grid && !reorder ? gridItem(i, convert) : listItem(i, convert);
         }
 
         FrameLayout artBox(int size, float radius, float textSize) {
@@ -2324,10 +2732,26 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
                 TextView h = heart();
                 row.addView(h, new LinearLayout.LayoutParams(dp(44), dp(44)));
-                row.setTag(new Object[]{"row", art, title, artist, h});
+                TextView up = label("↑", t.ink, 20, true);
+                TextView down = label("↓", t.ink, 20, true);
+                for (TextView a : new TextView[]{up, down}) {
+                    a.setGravity(Gravity.CENTER);
+                    a.setFocusable(false);
+                    row.addView(a, new LinearLayout.LayoutParams(dp(42), dp(44)));
+                }
+                row.setTag(new Object[]{"row", art, title, artist, h, up, down});
             } else row = (LinearLayout) convert;
             Object[] v = (Object[]) row.getTag();
             bind(shown.get(i), (FrameLayout) v[1], (TextView) v[2], (TextView) v[3], (TextView) v[4], dp(96));
+            TextView up = (TextView) v[5], down = (TextView) v[6];
+            up.setVisibility(reorder ? View.VISIBLE : View.GONE);
+            down.setVisibility(reorder ? View.VISIBLE : View.GONE);
+            ((TextView) v[4]).setVisibility(reorder ? View.GONE : View.VISIBLE);
+            up.setTextColor(i > 0 ? t.ink : withAlpha(t.mute, 70));
+            down.setTextColor(i < shown.size() - 1 ? t.ink : withAlpha(t.mute, 70));
+            final int pos = i;
+            up.setOnClickListener(x -> moveShown(pos, -1));
+            down.setOnClickListener(x -> moveShown(pos, 1));
             ((TextView) v[3]).setText(shown.get(i).artist + "  ·  " + fmt(shown.get(i).duration));
             row.setBackground(isCurrent(shown.get(i)) ? round(withAlpha(t.acc, 36), 16) : null);
             return row;
