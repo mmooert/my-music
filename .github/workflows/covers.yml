@@ -2,7 +2,7 @@ name: Find covers
 on:
   push:
     branches: [covers]
-    paths: [list.json, fetch.py, .github/workflows/covers.yml]
+    paths: [list.json, fetch.py]
 permissions:
   contents: write
 jobs:

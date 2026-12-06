@@ -1,0 +1,26 @@
+name: Recognise songs by sound
+on:
+  push:
+    branches: [covers]
+    paths: [fps.json, lookup.py, .github/workflows/acoustid.yml]
+permissions:
+  contents: write
+jobs:
+  lookup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python lookup.py
+        env:
+          ACOUSTID_KEY: ${{ secrets.ACOUSTID_KEY }}
+      - name: Save results
+        run: |
+          git config user.name "covers-bot"
+          git config user.email "noreply@github.com"
+          git add covers found.json
+          git commit -m "Songs recognised by sound" || true
+          git push
