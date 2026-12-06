@@ -93,6 +93,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             this.ink = Color.parseColor(ink); this.mute = Color.parseColor(mute);
             this.acc = Color.parseColor(acc); this.acc2 = Color.parseColor(acc2); this.light = light;
         }
+        Theme(Theme b, int acc, int acc2) {
+            name = b.name; bg = b.bg; card = b.card; ink = b.ink; mute = b.mute; light = b.light;
+            this.acc = acc; this.acc2 = acc2;
+        }
     }
 
     static final Theme[] THEMES = {
@@ -119,6 +123,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     };
 
     Theme t = THEMES[0];
+    float textScale = 1f;
+    Bitmap bgBitmap;
     boolean grid = false;
 
     // ---------- data ----------
@@ -161,6 +167,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount() / 1024; }
     };
     final Set<String> noArt = new HashSet<>();
+    Set<String> hiddenSongs = new HashSet<>();
+    Song fixing;
     final ExecutorService pool = Executors.newFixedThreadPool(2);
 
     // ---------- views ----------
@@ -216,8 +224,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getPreferences(MODE_PRIVATE);
-        int ti = prefs.getInt("theme", 0);
-        t = THEMES[Math.max(0, Math.min(ti, THEMES.length - 1))];
+        t = makeTheme();
+        textScale = prefs.getFloat("text_scale", 1f);
         grid = prefs.getBoolean("grid", false);
         shuffle = prefs.getBoolean("shuffle", false);
         repeat = prefs.getBoolean("repeat", false);
@@ -396,6 +404,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         byId.clear();
         allFolders.clear();
         Set<String> hidden = hiddenFolders();
+        hiddenSongs = new HashSet<>(prefs.getStringSet("hidden_songs", new HashSet<>()));
         boolean incSystem = prefs.getBoolean("inc_system", false);
         boolean incShort = prefs.getBoolean("inc_short", false);
         Uri collection = Build.VERSION.SDK_INT >= 29
@@ -437,6 +446,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     allFolders.put(s.folder, n == null ? 1 : n + 1);
                     if (hidden.contains(s.folder.toLowerCase(Locale.ROOT))) continue;
                     s.uri = ContentUris.withAppendedId(collection, s.id);
+                    if (hiddenSongs.contains(editKey(s))) continue;
+                    relink(s);
                     all.add(s);
                     byId.put(s.id, s);
                 }
@@ -664,6 +675,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     }
                     if (!incShort && s.duration > 0 && s.duration < 10000) continue;
                     applyEdit(s);
+                    if (hiddenSongs.contains(editKey(s))) continue;
                     out.add(s);
                 }
             }
@@ -675,7 +687,316 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     // ---------- "Find music" screen ----------
-    static final int PICK_FOLDER = 4242;
+    static final int PICK_FOLDER = 4242, PICK_COVER = 4243, PICK_FILE = 4244, PICK_BG = 4245;
+
+    // ---------- customize ----------
+    static final int[] ACCENTS = {0, 0xFFFF4F6D, 0xFFFF8A00, 0xFFF5C400, 0xFF2ED47A, 0xFF00C2B8, 0xFF2F9BFF,
+            0xFF7C4DFF, 0xFFE040FB, 0xFFFF2BD6, 0xFFFFFFFF, 0xFF8D6E63};
+
+    Theme makeTheme() {
+        int ti = prefs.getInt("theme", 0);
+        Theme b = THEMES[Math.max(0, Math.min(ti, THEMES.length - 1))];
+        int a = prefs.getInt("accent", 0);
+        return a == 0 ? b : new Theme(b, a, shiftHue(a, 32f));
+    }
+
+    int gridCols() { return grid ? prefs.getInt("cols", 2) : 2; }
+
+    Bitmap backgroundPicture() {
+        String u = prefs.getString("bg_uri", null);
+        if (u == null) { bgBitmap = null; return null; }
+        if (bgBitmap != null) return bgBitmap;
+        try (java.io.InputStream in = getContentResolver().openInputStream(Uri.parse(u))) {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inSampleSize = 2;
+            bgBitmap = BitmapFactory.decodeStream(in, null, o);
+        } catch (Exception e) { bgBitmap = null; }
+        return bgBitmap;
+    }
+
+    void showCustomize() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(20), dp(20), dp(12));
+        box.setBackground(round(t.card, 24));
+        box.addView(label("Customize", t.ink, 20, true));
+        final AlertDialog[] dlg = new AlertDialog[1];
+
+        box.addView(section("App name"));
+        EditText nameIn = new EditText(this);
+        nameIn.setSingleLine(true);
+        nameIn.setTextColor(t.ink);
+        nameIn.setText(prefs.getString("app_name", "My Music"));
+        box.addView(nameIn);
+
+        box.addView(section("Accent colour"));
+        GridLayout sw = new GridLayout(this);
+        sw.setColumnCount(6);
+        final int[] accent = {prefs.getInt("accent", 0)};
+        final List<View> dots = new ArrayList<>();
+        for (int i = 0; i < ACCENTS.length; i++) {
+            final int c = ACCENTS[i];
+            TextView d = label(c == 0 ? "A" : "", t.ink, 13, true);
+            d.setGravity(Gravity.CENTER);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(c == 0 ? THEMES[prefs.getInt("theme", 0)].acc : c);
+            g.setStroke(dp(c == accent[0] ? 3 : 1), c == accent[0] ? t.ink : withAlpha(t.ink, 60));
+            d.setBackground(g);
+            d.setOnClickListener(v -> {
+                accent[0] = c;
+                for (int k = 0; k < dots.size(); k++) {
+                    GradientDrawable gg = (GradientDrawable) dots.get(k).getBackground();
+                    boolean on = ACCENTS[k] == c;
+                    gg.setStroke(dp(on ? 3 : 1), on ? t.ink : withAlpha(t.ink, 60));
+                }
+            });
+            dots.add(d);
+            GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+            lp.width = dp(36); lp.height = dp(36);
+            lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+            sw.addView(d, lp);
+        }
+        box.addView(sw);
+        box.addView(label("\"A\" keeps the theme's own colour.", t.mute, 12, false));
+
+        box.addView(section("Text size"));
+        final float[] scales = {0.9f, 1f, 1.15f, 1.3f};
+        final String[] sn = {"Small", "Normal", "Big", "Huge"};
+        final float[] scale = {prefs.getFloat("text_scale", 1f)};
+        box.addView(choiceRow(sn, () -> { for (int i = 0; i < scales.length; i++) if (Math.abs(scales[i] - scale[0]) < 0.01f) return i; return 1; },
+                i -> scale[0] = scales[i]));
+
+        box.addView(section("Songs per row in grid view"));
+        final int[] cols = {prefs.getInt("cols", 2)};
+        box.addView(choiceRow(new String[]{"2", "3"}, () -> cols[0] == 3 ? 1 : 0, i -> cols[0] = i == 1 ? 3 : 2));
+
+        box.addView(section("Background picture"));
+        LinearLayout bgRow = new LinearLayout(this);
+        Button pick = pill(prefs.getString("bg_uri", null) == null ? "Choose a picture" : "Change picture", false);
+        pick.setOnClickListener(v -> {
+            if (dlg[0] != null) dlg[0].dismiss();
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("image/*");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try { startActivityForResult(i, PICK_BG); } catch (Exception ignored) { }
+        });
+        bgRow.addView(pick, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        if (prefs.getString("bg_uri", null) != null) {
+            Button clear = pill("Remove", false);
+            clear.setOnClickListener(v -> {
+                prefs.edit().remove("bg_uri").apply();
+                bgBitmap = null;
+                if (dlg[0] != null) dlg[0].dismiss();
+                buildUi();
+            });
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, dp(42));
+            cl.setMargins(dp(8), 0, 0, 0);
+            bgRow.addView(clear, cl);
+        }
+        box.addView(bgRow);
+        box.addView(label("How dark the picture is behind the songs", t.mute, 12, false));
+        SeekBar dim = new SeekBar(this);
+        dim.setMax(230);
+        dim.setProgress(prefs.getInt("bg_dim", 170));
+        box.addView(dim);
+
+        Button done = pill("Save", true);
+        LinearLayout.LayoutParams dpm = new LinearLayout.LayoutParams(-1, dp(46));
+        dpm.setMargins(0, dp(16), 0, 0);
+        box.addView(done, dpm);
+        done.setOnClickListener(v -> {
+            String n = nameIn.getText().toString().trim();
+            prefs.edit().putString("app_name", n.isEmpty() ? "My Music" : n)
+                    .putInt("accent", accent[0]).putFloat("text_scale", scale[0])
+                    .putInt("cols", cols[0]).putInt("bg_dim", dim.getProgress()).apply();
+            textScale = scale[0];
+            t = makeTheme();
+            if (dlg[0] != null) dlg[0].dismiss();
+            buildUi();
+        });
+        Button reset = pill("Reset to normal", false);
+        LinearLayout.LayoutParams rpm = new LinearLayout.LayoutParams(-1, dp(42));
+        rpm.setMargins(0, dp(8), 0, 0);
+        box.addView(reset, rpm);
+        reset.setOnClickListener(v -> {
+            prefs.edit().remove("app_name").remove("accent").remove("text_scale").remove("cols").remove("bg_uri").remove("bg_dim").apply();
+            textScale = 1f; bgBitmap = null; t = makeTheme();
+            if (dlg[0] != null) dlg[0].dismiss();
+            buildUi();
+        });
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        dlg[0] = new AlertDialog.Builder(this).setView(scroll).create();
+        dlg[0].show();
+        if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    }
+
+    TextView section(String text) {
+        TextView v = label(text, t.ink, 15, true);
+        v.setPadding(0, dp(14), 0, dp(4));
+        return v;
+    }
+
+    interface IntGet { int get(); }
+    interface IntSet { void set(int i); }
+
+    LinearLayout choiceRow(String[] names, IntGet cur, IntSet set) {
+        LinearLayout row = new LinearLayout(this);
+        final List<Button> bs = new ArrayList<>();
+        for (int i = 0; i < names.length; i++) {
+            final int k = i;
+            Button b = pill(names[i], i == cur.get());
+            if (i != cur.get()) b.setBackground(round(withAlpha(t.ink, 18), 20));
+            b.setOnClickListener(v -> {
+                set.set(k);
+                for (int j = 0; j < bs.size(); j++) {
+                    boolean on = j == k;
+                    bs.get(j).setBackground(on ? grad(t.acc2, t.acc, 20) : round(withAlpha(t.ink, 18), 20));
+                    bs.get(j).setTextColor(on ? Color.WHITE : t.ink);
+                }
+            });
+            bs.add(b);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+            lp.setMargins(i == 0 ? 0 : dp(6), 0, 0, 0);
+            row.addView(b, lp);
+        }
+        return row;
+    }
+
+    // ---------- fixing songs ----------
+    File coverFile(Song s) {
+        File dir = new File(getFilesDir(), "covers");
+        return new File(dir, Integer.toHexString(editKey(s).hashCode()) + ".jpg");
+    }
+
+    Bitmap decodeFile(File f, int px) {
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(f.getPath(), o);
+            int ss = 1;
+            while (o.outWidth / (ss * 2) >= px) ss *= 2;
+            BitmapFactory.Options o2 = new BitmapFactory.Options();
+            o2.inSampleSize = ss;
+            return BitmapFactory.decodeFile(f.getPath(), o2);
+        } catch (Exception e) { return null; }
+    }
+
+    void forgetArt(Song s) {
+        artCache.evictAll();
+        noArt.remove(String.valueOf(s.id));
+        widgetSongId = -1;
+    }
+
+    JSONObject relinks() {
+        try { return new JSONObject(prefs.getString("relinks", "{}")); } catch (Exception e) { return new JSONObject(); }
+    }
+
+    void relink(Song s) {
+        String u = relinks().optString(editKey(s), "");
+        if (!u.isEmpty()) s.uri = Uri.parse(u);
+    }
+
+    void fixSong(Song s) {
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        items.add("🖼  Choose a cover picture");
+        acts.add(() -> pick(s, PICK_COVER, "image/*"));
+        if (coverFile(s).exists()) {
+            items.add("↺  Go back to the song's own cover");
+            acts.add(() -> { coverFile(s).delete(); forgetArt(s); refreshList(); refresh(); });
+        }
+        items.add("✎  Change name & creator");
+        acts.add(() -> editSong(s));
+        items.add("📂  It won't play: find the file");
+        acts.add(() -> pick(s, PICK_FILE, "audio/*"));
+        items.add("🙈  Hide this song");
+        acts.add(() -> hideSong(s));
+        dialog().setTitle("Fix \"" + s.title + "\"")
+                .setItems(items.toArray(new String[0]), (d, w) -> acts.get(w).run())
+                .show();
+    }
+
+    void fixMissing(Song s) {
+        dialog().setTitle("Can't find this song")
+                .setMessage("\"" + s.title + "\" was moved, deleted or can't be opened.")
+                .setItems(new String[]{"🔎  Look for it again", "📂  Find the file myself", "🙈  Hide it", "⏭  Skip to the next song"}, (d, w) -> {
+                    if (w == 0) rereadInfo();
+                    else if (w == 1) pick(s, PICK_FILE, "audio/*");
+                    else if (w == 2) hideSong(s);
+                    else next();
+                }).show();
+    }
+
+    void pick(Song s, int req, String type) {
+        fixing = s;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType(type);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try { startActivityForResult(i, req); } catch (Exception ignored) { }
+    }
+
+    void hideSong(Song s) {
+        Set<String> h = new HashSet<>(prefs.getStringSet("hidden_songs", new HashSet<>()));
+        h.add(editKey(s));
+        prefs.edit().putStringSet("hidden_songs", h).apply();
+        hiddenSongs = h;
+        boolean wasCur = cur() != null && cur().id == s.id;
+        all.remove(s); byId.remove(s.id); queue.remove(s);
+        if (wasCur) { if (player != null) { player.release(); player = null; } qi = Math.min(qi, queue.size() - 1); }
+        rebuildFolderAlbums();
+        refreshList();
+        refresh();
+        android.widget.Toast.makeText(this, "Hidden. Undo it in ⚙ → Show hidden songs.", android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    void onPicked(int req, int res, Intent data) {
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        Uri u = data.getData();
+        try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
+        if (req == PICK_BG) {
+            prefs.edit().putString("bg_uri", u.toString()).apply();
+            bgBitmap = null;
+            buildUi();
+            return;
+        }
+        Song s = fixing;
+        if (s == null) return;
+        if (req == PICK_COVER) {
+            try (java.io.InputStream in = getContentResolver().openInputStream(u)) {
+                Bitmap b = BitmapFactory.decodeStream(in);
+                if (b == null) throw new Exception();
+                int side = Math.min(b.getWidth(), b.getHeight());
+                Bitmap sq = Bitmap.createBitmap(b, (b.getWidth() - side) / 2, (b.getHeight() - side) / 2, side, side);
+                if (side > 800) sq = Bitmap.createScaledBitmap(sq, 800, 800, true);
+                File f = coverFile(s);
+                f.getParentFile().mkdirs();
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) { sq.compress(Bitmap.CompressFormat.JPEG, 90, out); }
+                forgetArt(s);
+                refreshList();
+                refresh();
+                android.widget.Toast.makeText(this, "Cover changed", android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                android.widget.Toast.makeText(this, "Couldn't open that picture", android.widget.Toast.LENGTH_SHORT).show();
+            }
+        } else if (req == PICK_FILE) {
+            try {
+                JSONObject r = relinks();
+                r.put(editKey(s), u.toString());
+                prefs.edit().putString("relinks", r.toString()).apply();
+            } catch (Exception ignored) { }
+            s.uri = u;
+            forgetArt(s);
+            int i = queue.indexOf(s);
+            if (i >= 0) { qi = i; prepare(true); }
+            refreshList();
+            android.widget.Toast.makeText(this, "Fixed! This song now plays from the file you picked.", android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
 
     void showFindMusic() {
         LinearLayout box = new LinearLayout(this);
@@ -750,6 +1071,18 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         ap.setMargins(0, dp(6), 0, dp(8));
         box.addView(add, ap);
 
+        Set<String> hs = prefs.getStringSet("hidden_songs", new HashSet<>());
+        if (!hs.isEmpty()) {
+            Button unhide = pill("🙈 Show " + hs.size() + " hidden song" + (hs.size() == 1 ? "" : "s") + " again", false);
+            unhide.setOnClickListener(v -> {
+                prefs.edit().remove("hidden_songs").apply();
+                if (dlg[0] != null) dlg[0].dismiss();
+                loadSongs();
+            });
+            LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(-1, dp(42));
+            up.setMargins(0, 0, 0, dp(8));
+            box.addView(unhide, up);
+        }
         Button reread = pill("↻ Read names, creators & covers again", false);
         reread.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); rereadInfo(); });
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, dp(42));
@@ -791,6 +1124,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == PICK_COVER || req == PICK_FILE || req == PICK_BG) { onPicked(req, res, data); return; }
         if (req != PICK_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;
         Uri tree = data.getData();
         try { getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
@@ -892,6 +1226,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             player.release();
             player = null;
             nowTitle.setText("Couldn't play this song");
+            fixMissing(s);
             return;
         }
         player.setOnCompletionListener(mp -> {
@@ -1128,6 +1463,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         acts.add(() -> pickAlbum(s));
         items.add("✎  Edit name & creator");
         acts.add(() -> editSong(s));
+        items.add("🛠  Fix this song…");
+        acts.add(() -> fixSong(s));
         if (!s.artist.equals("Unknown artist")) {
             items.add("👤  More by " + s.artist);
             acts.add(() -> {
@@ -1220,12 +1557,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (b != null) { cb.accept(b); return; }
         if (noArt.contains(String.valueOf(s.id))) { cb.accept(null); return; }
         final Uri uri = s.uri;
+        final File custom = coverFile(s);
         pool.execute(() -> {
-            Bitmap bm = decodeArt(uri, px);
+            Bitmap bm = custom.exists() ? decodeFile(custom, px) : null;
+            if (bm == null) bm = decodeArt(uri, px);
+            final Bitmap fbm = bm;
             handler.post(() -> {
-                if (bm == null) noArt.add(String.valueOf(s.id));
-                else artCache.put(key, bm);
-                cb.accept(bm);
+                if (fbm == null) noArt.add(String.valueOf(s.id));
+                else artCache.put(key, fbm);
+                cb.accept(fbm);
             });
         });
     }
@@ -1323,7 +1663,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         TextView v = new TextView(this);
         v.setText(text);
         v.setTextColor(color);
-        v.setTextSize(size);
+        v.setTextSize(size * textScale);
         if (bold) v.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         return v;
     }
@@ -1393,7 +1733,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.addView(label(greeting(), t.mute, 13, false));
-        TextView appTitle = label("My Music", t.ink, 28, true);
+        TextView appTitle = label(prefs.getString("app_name", "My Music"), t.ink, 28, true);
         appTitle.setSingleLine(true);
         appTitle.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(appTitle);
@@ -1466,7 +1806,21 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         root.addView(buildPlayer(), new LinearLayout.LayoutParams(-1, -2));
         root.addView(buildNav(), new LinearLayout.LayoutParams(-1, dp(58)));
 
-        setContentView(root);
+        Bitmap bgPic = backgroundPicture();
+        if (bgPic != null) {
+            root.setBackgroundColor(Color.TRANSPARENT);
+            FrameLayout frame = new FrameLayout(this);
+            frame.setBackgroundColor(t.bg);
+            ImageView bgv = new ImageView(this);
+            bgv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            bgv.setImageBitmap(bgPic);
+            frame.addView(bgv, new FrameLayout.LayoutParams(-1, -1));
+            View shade = new View(this);
+            shade.setBackgroundColor(withAlpha(t.bg, prefs.getInt("bg_dim", 170)));
+            frame.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+            frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
+            setContentView(frame);
+        } else setContentView(root);
         setMode(mode == GAME ? GAMES : mode);
         refresh();
     }
@@ -1588,7 +1942,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         search.setHint(m == ALBUMS ? "Search albums" : m == RECENT ? "Search recently played" : m == FAVS ? "Search favorites"
                 : m == ALBUM ? "Search this album" : "Search songs, artists, albums");
         if (m == SONGS || m == FAVS || m == ALBUM || m == RECENT) {
-            listView = newGrid(grid ? 2 : 1);
+            listView = newGrid(grid ? prefs.getInt("cols", 2) : 1);
             songAdapter = new SongAdapter();
             listView.setAdapter(songAdapter);
             listView.setOnItemClickListener((parent, view, pos, id) -> {
@@ -1709,13 +2063,19 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(sub);
 
         final AlertDialog[] dlg = new AlertDialog[1];
+        Button custom = pill("✎ Customize more…", true);
+        custom.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); showCustomize(); });
+        LinearLayout.LayoutParams cpl = new LinearLayout.LayoutParams(-1, dp(44));
+        cpl.setMargins(0, 0, 0, dp(10));
+        box.addView(custom, cpl);
+        final int curIdx = prefs.getInt("theme", 0);
         for (int i = 0; i < THEMES.length; i++) {
             final int idx = i;
             Theme th = THEMES[i];
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(10), dp(10), dp(10), dp(10));
-            row.setBackground(round(th == t ? withAlpha(t.acc, 40) : Color.TRANSPARENT, 16));
+            row.setBackground(round(i == curIdx ? withAlpha(t.acc, 40) : Color.TRANSPARENT, 16));
             LinearLayout swatch = new LinearLayout(this);
             swatch.setGravity(Gravity.CENTER);
             swatch.setBackground(round(th.bg, 12));
@@ -1726,13 +2086,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             swatch.addView(dot, new LinearLayout.LayoutParams(dp(22), dp(22)));
             if (th.light) swatch.setElevation(dp(2));
             row.addView(swatch, new LinearLayout.LayoutParams(dp(44), dp(44)));
-            TextView name = label(th.name, t.ink, 16, th == t);
+            TextView name = label(th.name, t.ink, 16, i == curIdx);
             name.setPadding(dp(14), 0, 0, 0);
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
-            if (th == t) row.addView(label("✓", t.acc, 18, true));
+            if (i == curIdx) row.addView(label("✓", t.acc, 18, true));
             row.setOnClickListener(v -> {
-                t = THEMES[idx];
                 prefs.edit().putInt("theme", idx).apply();
+                t = makeTheme();
                 if (dlg[0] != null) dlg[0].dismiss();
                 buildUi();
             });
@@ -1817,7 +2177,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 card = new LinearLayout(MainActivity.this);
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setPadding(dp(10), dp(10), dp(10), dp(10));
-                int w = (getResources().getDisplayMetrics().widthPixels - dp(36)) / 2 - dp(20);
+                int w = (getResources().getDisplayMetrics().widthPixels - dp(36)) / gridCols() - dp(20);
                 FrameLayout art = artBox(w, 14, 40);
                 card.addView(art, new LinearLayout.LayoutParams(-1, Math.max(w, dp(100))));
                 LinearLayout line = new LinearLayout(MainActivity.this);
@@ -1877,7 +2237,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             card.setOrientation(LinearLayout.VERTICAL);
             card.setPadding(dp(10), dp(10), dp(10), dp(12));
             card.setBackground(round(t.card, 18));
-            int w = (getResources().getDisplayMetrics().widthPixels - dp(36)) / 2 - dp(20);
+            int w = (getResources().getDisplayMetrics().widthPixels - dp(36)) / gridCols() - dp(20);
             if (i == 0) {
                 TextView plus = label("＋", t.acc, 44, false);
                 plus.setGravity(Gravity.CENTER);
