@@ -3,7 +3,8 @@ from PIL import Image
 def j(u): return json.load(urllib.request.urlopen(u))
 want=['korn','life is peachy','follow the leader','issues','untouchables','see you on the other side']
 r=j('https://itunes.apple.com/search?term=korn&entity=album&attribute=artistTerm&limit=200&country=us')['results']
-albums=[a for a in r if a.get('artistName','').lower()=='korn']
+aid=[a for a in r if a.get('artistName','').lower()=='korn'][0]['artistId']
+albums=[a for a in j(f'https://itunes.apple.com/lookup?id={aid}&entity=album&limit=200&country=us')['results'] if a.get('wrapperType')=='collection']
 print([a['collectionName'] for a in albums])
 got=[]
 for w in want:
@@ -11,7 +12,7 @@ for w in want:
         if a['collectionName'].lower().split(' (')[0].strip()==w:
             u=a['artworkUrl100'].replace('100x100bb','600x600bb')
             if u not in got: got.append(u); break
-for a in albums:
+for a in sorted(albums,key=lambda a:-a.get('trackCount',0)):
     if len(got)>=4: break
     u=a['artworkUrl100'].replace('100x100bb','600x600bb')
     if u not in got: got.append(u)
