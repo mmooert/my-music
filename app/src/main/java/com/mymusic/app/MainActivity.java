@@ -63,6 +63,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import org.json.JSONArray;
+import java.util.Comparator;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -122,11 +123,11 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     // ---------- data ----------
     static class Song {
-        long id; String title; String artist; String folder; long duration; Uri uri; String name; long size;
+        long id; String title; String artist; String folder; long duration; Uri uri; String name; long size; long added; String path;
     }
 
     static class Album {
-        String name; final List<Long> ids = new ArrayList<>(); boolean user;
+        String name; final List<Long> ids = new ArrayList<>(); boolean user; boolean creator;
         Album(String name, boolean user) { this.name = name; this.user = user; }
     }
 
@@ -135,6 +136,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     final List<Song> shown = new ArrayList<>();
     final List<Album> userAlbums = new ArrayList<>();
     final List<Album> folderAlbums = new ArrayList<>();
+    final List<Album> creatorAlbums = new ArrayList<>();
     final List<Album> albumsShown = new ArrayList<>();
     final LinkedHashSet<Long> favs = new LinkedHashSet<>();
     final List<Long> recent = new ArrayList<>();
@@ -402,7 +404,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         String[] cols = {MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
                 MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.DATA,
                 MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.SIZE,
-                MediaStore.Audio.Media.IS_RINGTONE, MediaStore.Audio.Media.IS_NOTIFICATION, MediaStore.Audio.Media.IS_ALARM};
+                MediaStore.Audio.Media.IS_RINGTONE, MediaStore.Audio.Media.IS_NOTIFICATION, MediaStore.Audio.Media.IS_ALARM,
+                MediaStore.Audio.Media.DATE_ADDED};
         // every audio file Android knows about, not only the ones it marks as music
         try (Cursor c = getContentResolver().query(collection, cols, null, null,
                 MediaStore.Audio.Media.TITLE + " COLLATE NOCASE ASC")) {
@@ -422,6 +425,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     if (s.artist == null || s.artist.equals("<unknown>") || s.artist.trim().isEmpty()) s.artist = "Unknown artist";
                     s.duration = dur;
                     String path = c.getString(4);
+                    s.path = path;
+                    s.added = c.isNull(10) ? 0 : c.getLong(10);
+                    applyEdit(s);
                     s.folder = "Other";
                     if (path != null) {
                         File parent = new File(path).getParentFile();
@@ -460,6 +466,114 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             a.ids.add(s.id);
         }
         folderAlbums.addAll(map.values());
+        creatorAlbums.clear();
+        TreeMap<String, Album> cm = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (Song s : all) {
+            if (s.artist == null || s.artist.equals("Unknown artist")) continue;
+            Album a = cm.get(s.artist.trim());
+            if (a == null) { a = new Album(s.artist.trim(), false); a.creator = true; cm.put(s.artist.trim(), a); }
+            a.ids.add(s.id);
+        }
+        for (Album a : cm.values()) if (a.ids.size() >= 2) creatorAlbums.add(a);
+        Collections.sort(creatorAlbums, (x, y) -> y.ids.size() != x.ids.size() ? y.ids.size() - x.ids.size() : x.name.compareToIgnoreCase(y.name));
+    }
+
+    // ---------- your own names and creators ----------
+    static String editKey(Song s) { return (s.name == null ? "" : s.name.toLowerCase(Locale.ROOT)) + "|" + s.size; }
+
+    JSONObject edits() {
+        try { return new JSONObject(prefs.getString("edits", "{}")); } catch (Exception e) { return new JSONObject(); }
+    }
+
+    void applyEdit(Song s) {
+        JSONObject o = edits().optJSONObject(editKey(s));
+        if (o == null) return;
+        String tt = o.optString("t", ""), ar = o.optString("a", "");
+        if (!tt.isEmpty()) s.title = tt;
+        if (!ar.isEmpty()) s.artist = ar;
+    }
+
+    void editSong(Song s) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(label("Song name", t.mute, 13, false));
+        EditText tIn = new EditText(this);
+        tIn.setSingleLine(true);
+        tIn.setText(s.title);
+        tIn.setTextColor(t.ink);
+        box.addView(tIn);
+        box.addView(label("Creator", t.mute, 13, false));
+        EditText aIn = new EditText(this);
+        aIn.setSingleLine(true);
+        aIn.setHint("Who made it");
+        aIn.setText(s.artist.equals("Unknown artist") ? "" : s.artist);
+        aIn.setTextColor(t.ink);
+        box.addView(aIn);
+        dialog().setTitle("Edit song").setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    String tt = tIn.getText().toString().trim(), ar = aIn.getText().toString().trim();
+                    try {
+                        JSONObject all = edits(), o = new JSONObject();
+                        o.put("t", tt); o.put("a", ar);
+                        all.put(editKey(s), o);
+                        prefs.edit().putString("edits", all.toString()).apply();
+                    } catch (Exception ignored) { }
+                    if (!tt.isEmpty()) s.title = tt;
+                    s.artist = ar.isEmpty() ? "Unknown artist" : ar;
+                    rebuildFolderAlbums();
+                    refreshList();
+                    refresh();
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    // ---------- sorting ----------
+    static final String[] SORTS = {"Name (A to Z)", "Creator", "Style (folder)", "Newest first", "Longest first"};
+
+    void sortSongs(List<Song> l) {
+        int k = prefs.getInt("sort", 0);
+        Comparator<Song> byTitle = (a, b) -> a.title.compareToIgnoreCase(b.title);
+        Comparator<Song> c;
+        if (k == 1) c = (a, b) -> {
+            boolean ua = a.artist.equals("Unknown artist"), ub = b.artist.equals("Unknown artist");
+            if (ua != ub) return ua ? 1 : -1;
+            int r = a.artist.compareToIgnoreCase(b.artist);
+            return r != 0 ? r : byTitle.compare(a, b);
+        };
+        else if (k == 2) c = (a, b) -> { int r = a.folder.compareToIgnoreCase(b.folder); return r != 0 ? r : byTitle.compare(a, b); };
+        else if (k == 3) c = (a, b) -> Long.compare(b.added, a.added);
+        else if (k == 4) c = (a, b) -> Long.compare(b.duration, a.duration);
+        else c = byTitle;
+        Collections.sort(l, c);
+    }
+
+    void chooseSort() {
+        dialog().setTitle("Sort songs by")
+                .setSingleChoiceItems(SORTS, prefs.getInt("sort", 0), (d, w) -> {
+                    prefs.edit().putInt("sort", w).apply();
+                    d.dismiss();
+                    refreshList();
+                })
+                .show();
+    }
+
+    /** Makes Android read the names, creators and covers inside the files again. */
+    void rereadInfo() {
+        List<String> paths = new ArrayList<>();
+        for (Song s : all) if (s.path != null) paths.add(s.path);
+        artCache.evictAll();
+        if (paths.isEmpty()) { loadSongs(); return; }
+        android.widget.Toast.makeText(this, "Reading " + paths.size() + " songs again…", android.widget.Toast.LENGTH_SHORT).show();
+        final int[] left = {paths.size()};
+        android.media.MediaScannerConnection.scanFile(this, paths.toArray(new String[0]), null, (p, u) -> {
+            synchronized (left) {
+                if (--left[0] == 0) handler.post(() -> {
+                    loadSongs();
+                    android.widget.Toast.makeText(this, "Names, creators and covers updated", android.widget.Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
     }
 
     /** Reads folders the user added with "Add a folder", which can hold songs Android doesn't list. */
@@ -549,6 +663,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                         try { r.release(); } catch (Exception ignored) { }
                     }
                     if (!incShort && s.duration > 0 && s.duration < 10000) continue;
+                    applyEdit(s);
                     out.add(s);
                 }
             }
@@ -635,6 +750,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         ap.setMargins(0, dp(6), 0, dp(8));
         box.addView(add, ap);
 
+        Button reread = pill("↻ Read names, creators & covers again", false);
+        reread.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); rereadInfo(); });
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, dp(42));
+        rp.setMargins(0, 0, 0, dp(8));
+        box.addView(reread, rp);
+
         android.widget.CheckBox sys = new android.widget.CheckBox(this);
         sys.setText("Include ringtones and notification sounds");
         sys.setTextColor(t.ink);
@@ -707,9 +828,11 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         List<Song> src = mode == FAVS ? favSongs() : mode == RECENT ? recentSongs() : mode == ALBUM && openAlbum != null ? songsOf(openAlbum) : all;
         if (mode == SONGS || mode == FAVS || mode == ALBUM || mode == RECENT) {
             for (Song s : src) if (matches(s, needle)) shown.add(s);
+            if (mode == SONGS || (mode == ALBUM && openAlbum != null && !openAlbum.user)) sortSongs(shown);
         } else if (mode == ALBUMS) {
             for (Album a : userAlbums) if (needle.isEmpty() || a.name.toLowerCase(Locale.ROOT).contains(needle)) albumsShown.add(a);
             for (Album a : folderAlbums) if (needle.isEmpty() || a.name.toLowerCase(Locale.ROOT).contains(needle)) albumsShown.add(a);
+            for (Album a : creatorAlbums) if (needle.isEmpty() || a.name.toLowerCase(Locale.ROOT).contains(needle)) albumsShown.add(a);
         }
         if (songAdapter != null) songAdapter.notifyDataSetChanged();
         if (albumAdapter != null) albumAdapter.notifyDataSetChanged();
@@ -720,7 +843,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     void updateEmpty() {
         if (countView != null) countView.setText(!loaded ? "Looking for songs…"
                 : all.size() + (all.size() == 1 ? " song" : " songs") + "  ·  " + favs.size() + " ♥  ·  "
-                + (userAlbums.size() + folderAlbums.size()) + " albums" + (scanningExtra ? "  ·  looking for more…" : ""));
+                + (userAlbums.size() + folderAlbums.size() + creatorAlbums.size()) + " albums" + (scanningExtra ? "  ·  looking for more…" : ""));
         if (emptyView == null) return;
         String msg = null;
         if (noPermission) msg = "My Music needs permission to find the songs on your phone.\n\nTap here to allow it.";
@@ -1003,6 +1126,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         acts.add(() -> toggleFav(s));
         items.add("＋  Add to album…");
         acts.add(() -> pickAlbum(s));
+        items.add("✎  Edit name & creator");
+        acts.add(() -> editSong(s));
+        if (!s.artist.equals("Unknown artist")) {
+            items.add("👤  More by " + s.artist);
+            acts.add(() -> {
+                for (Album a : creatorAlbums) if (a.name.equalsIgnoreCase(s.artist.trim())) { openAlbum = a; setMode(ALBUM); return; }
+                setMode(SONGS); if (search != null) search.setText(s.artist);
+            });
+        }
         items.add("▶  Play next");
         acts.add(() -> {
             if (cur() == null) { playList(Collections.singletonList(s), 0); return; }
@@ -1274,9 +1406,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         Button recentBtn = pill("◷", false);
         recentBtn.setContentDescription("Recently played");
         recentBtn.setOnClickListener(v -> setMode(RECENT));
+        Button sortBtn = pill("⇅", false);
+        sortBtn.setContentDescription("Sort songs");
+        sortBtn.setOnClickListener(v -> chooseSort());
         Button findBtn = pill("⚙", false);
         findBtn.setContentDescription("Find music");
         findBtn.setOnClickListener(v -> showFindMusic());
+        top.addView(sortBtn);
         top.addView(recentBtn);
         top.addView(layoutBtn);
         top.addView(themeBtn);
@@ -1513,7 +1649,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         n.setEllipsize(TextUtils.TruncateAt.END);
         texts.addView(n);
         texts.addView(label(count + (count == 1 ? " song" : " songs")
-                + (mode == ALBUM && openAlbum != null && !openAlbum.user ? "  ·  folder" : ""), t.mute, 12, false));
+                + (mode == ALBUM && openAlbum != null && !openAlbum.user ? (openAlbum.creator ? "  ·  creator" : "  ·  folder") : ""), t.mute, 12, false));
         bar.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
         Button shuf = pill("⤮", false);
         shuf.setOnClickListener(v -> {
@@ -1787,7 +1923,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             n.setEllipsize(TextUtils.TruncateAt.END);
             n.setPadding(0, dp(8), 0, 0);
             card.addView(n);
-            card.addView(label(songs.size() + (songs.size() == 1 ? " song" : " songs") + (a.user ? "  ·  yours" : ""), t.mute, 13, false));
+            card.addView(label(songs.size() + (songs.size() == 1 ? " song" : " songs") + (a.user ? "  ·  yours" : a.creator ? "  ·  creator" : "  ·  style"), t.mute, 13, false));
             return card;
         }
     }
