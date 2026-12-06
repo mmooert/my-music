@@ -1,0 +1,13 @@
+name: Debug lookup
+on:
+  push:
+    branches: [covers]
+    paths: [debug.py]
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 debug.py
+        env:
+          ACOUSTID_KEY: ${{ secrets.ACOUSTID_KEY || vars.ACOUSTID_KEY || secrets.ACOUSTID || vars.ACOUSTID }}
