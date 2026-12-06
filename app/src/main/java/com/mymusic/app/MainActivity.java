@@ -293,6 +293,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             case "albums": setMode(ALBUMS); break;
             case "favs": setMode(FAVS); break;
             case "recent": setMode(RECENT); break;
+            case "player": if (cur() != null && !npOpen) openNowPlaying(true); break;
             default: break;
         }
     }
@@ -384,6 +385,18 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             noPermission = true;
             updateEmpty();
         }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        try { if (videoPlayer != null && videoPlayer.isPlaying()) videoPlayer.pause(); } catch (Exception ignored) { }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        try { if (videoPlayer != null && videoReady && npOpen) videoPlayer.start(); } catch (Exception ignored) { }
     }
 
     @Override
@@ -720,7 +733,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     // ---------- "Find music" screen ----------
-    static final int PICK_FOLDER = 4242, PICK_COVER = 4243, PICK_FILE = 4244, PICK_BG = 4245, ORGANIZE = 4246;
+    static final int PICK_FOLDER = 4242, PICK_COVER = 4243, PICK_FILE = 4244, PICK_BG = 4245, ORGANIZE = 4246,
+            PICK_NP_PIC = 4248, PICK_NP_VIDEO = 4249;
 
     // ---------- auto organizer ----------
     static final String ORG_ROOT = "Music/o/";
@@ -1359,6 +1373,16 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (req == ORGANIZE) { if (res == RESULT_OK) finishOrganize(); return; }
         if (req == DELETE_REQ) { onDeleteAllowed(res); return; }
         if (req == PICK_COVER || req == PICK_FILE || req == PICK_BG) { onPicked(req, res, data); return; }
+        if (req == PICK_NP_PIC || req == PICK_NP_VIDEO) {
+            if (res != RESULT_OK || data == null || data.getData() == null) return;
+            Uri u = data.getData();
+            try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
+            if (req == PICK_NP_PIC) { prefs.edit().putString("np_pic", u.toString()).putString("np_bg", "picture").apply(); npPic = null; }
+            else prefs.edit().putString("np_video", u.toString()).putString("np_bg", "video").putInt("np_video_pos", 0).apply();
+            videoPos = 0;
+            if (npOpen) openNowPlaying(false);
+            return;
+        }
         if (req != PICK_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;
         Uri tree = data.getData();
         try {
@@ -1590,6 +1614,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (songAdapter != null) songAdapter.notifyDataSetChanged();
         updateEmpty();
         updateSession();
+        refreshNowPlaying();
     }
 
     final Runnable ticker = new Runnable() {
@@ -1599,6 +1624,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     int pos = player.getCurrentPosition();
                     seek.setProgress(pos);
                     timeCur.setText(fmt(pos));
+                    if (npSeek != null && !npSeeking) { npSeek.setProgress(pos); npCur.setText(fmt(pos)); }
                 } catch (Exception ignored) { }
             }
             handler.postDelayed(this, 500);
@@ -1611,6 +1637,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (gameCleanup != null) gameCleanup.run();
         if (record != null) record.setSpinning(false);
         if (player != null) { player.release(); player = null; }
+        stopVideo();
         PlaybackService.controller = null;
         PlaybackService.stop(this);
         MusicWidget.playing = false;
@@ -1622,6 +1649,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     @Override
     public void onBackPressed() {
+        if (npOpen) { closeNowPlaying(); return; }
         if (mode == GAME) { setMode(GAMES); return; }
         if (mode == ALBUM) { setMode(ALBUMS); return; }
         if (mode == RECENT) { setMode(SONGS); return; }
@@ -1642,6 +1670,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             @Override public void onSkipToPrevious() { prev(); }
             @Override public void onSeekTo(long pos) { if (player != null) { player.seekTo((int) pos); updateSession(); } }
             @Override public void onStop() { if (isPlaying()) toggle(); }
+            @Override public void onCustomAction(String action, Bundle extras) {
+                if ("repeat".equals(action)) toggleRepeat();
+                else if ("fav".equals(action)) toggleFavCurrent();
+            }
         });
         session.setActive(true);
         PlaybackService.controller = this;
@@ -1696,13 +1728,21 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, dur);
         if (sessionArt != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, sessionArt);
         session.setMetadata(m.build());
+        boolean fav = favs.contains(s.id);
+        // repeat (left) and heart (right) buttons in the notification / lock screen player
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                         | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO)
+                .addCustomAction(new PlaybackState.CustomAction.Builder("repeat",
+                        repeat ? "Repeat this song: on" : "Repeat this song: off",
+                        repeat ? R.drawable.n_repeat_one : R.drawable.n_repeat).build())
+                .addCustomAction(new PlaybackState.CustomAction.Builder("fav",
+                        fav ? "Remove from favorites" : "Add to favorites",
+                        fav ? R.drawable.n_heart_on : R.drawable.n_heart).build())
                 .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, pos, playing ? 1f : 0f)
                 .build());
 
-        Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Intent open = new Intent(this, MainActivity.class).setAction("mymusic.player").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent content = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notif)
@@ -1713,14 +1753,24 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 .setOngoing(playing)
                 .setShowWhen(false)
                 .setColor(t.acc)
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, repeat ? R.drawable.n_repeat_one : R.drawable.n_repeat), "Repeat", svc(PlaybackService.REPEAT, 4)).build())
                 .addAction(new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_media_previous), "Previous", svc(PlaybackService.PREV, 1)).build())
                 .addAction(new Notification.Action.Builder(Icon.createWithResource(this, playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play), playing ? "Pause" : "Play", svc(PlaybackService.TOGGLE, 2)).build())
                 .addAction(new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_media_next), "Next", svc(PlaybackService.NEXT, 3)).build())
-                .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, fav ? R.drawable.n_heart_on : R.drawable.n_heart), "Favorite", svc(PlaybackService.FAV, 5)).build())
+                .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(1, 2, 3));
         if (sessionArt != null) b.setLargeIcon(sessionArt);
         controlsShown = true;
         PlaybackService.update(this, b.build(), playing);
     }
+
+    public void toggleRepeat() {
+        repeat = !repeat;
+        prefs.edit().putBoolean("repeat", repeat).apply();
+        refresh();
+    }
+
+    public void toggleFavCurrent() { Song s = cur(); if (s != null) toggleFav(s); }
 
     // ---------- favorites + albums actions ----------
     void toggleFav(Song s) {
@@ -1766,6 +1816,565 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         dialog().setTitle(s.title)
                 .setItems(items.toArray(new String[0]), (d, w) -> acts.get(w).run())
                 .show();
+    }
+
+
+    // ---------- Now playing (full screen) ----------
+    FrameLayout screen;
+    View npView;
+    boolean npOpen = false, npSeeking = false, npLyrics = false;
+    TextView npTitle, npArtist, npHeart, npCur, npDur, npLyricsChip, npLyricsText, npShuf;
+    Button npPlay, npRep;
+    SeekBar npSeek;
+    CoverStage npStage;
+    ScrollView npLyricsBox;
+    ImageView npBgImage;
+    long npSongId = -1;
+    Bitmap npPic;
+    // muted background video
+    MediaPlayer videoPlayer;
+    android.view.TextureView npVideo;
+    boolean videoReady = false;
+    int videoPos = 0;
+
+    String npBg() { return prefs.getString("np_bg", "cover"); }
+    boolean npDisk() { return prefs.getString("np_style", "disk").equals("disk"); }
+
+    void openNowPlaying(boolean animate) {
+        if (screen == null) return;
+        if (npView != null) { stopVideo(); screen.removeView(npView); }
+        npOpen = true;
+        npSongId = -1;
+        npView = buildNowPlaying();
+        screen.addView(npView, new FrameLayout.LayoutParams(-1, -1));
+        if (animate) {
+            npView.setTranslationY(getResources().getDisplayMetrics().heightPixels);
+            npView.animate().translationY(0).setDuration(260).start();
+        }
+        refreshNowPlaying();
+    }
+
+    void closeNowPlaying() {
+        npOpen = false;
+        npLyrics = false;
+        stopVideo();
+        final View v = npView;
+        npView = null;
+        npStage = null; npSeek = null;
+        if (v == null) return;
+        v.animate().translationY(getResources().getDisplayMetrics().heightPixels).setDuration(220)
+                .withEndAction(() -> { if (screen != null) screen.removeView(v); }).start();
+        applyWindowColors();
+    }
+
+    TextView npIcon(String text, float size, Runnable act) {
+        TextView v = label(text, t.ink, size, false);
+        v.setGravity(Gravity.CENTER);
+        v.setOnClickListener(x -> act.run());
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(46)));
+        return v;
+    }
+
+    View buildNowPlaying() {
+        FrameLayout f = new FrameLayout(this);
+        f.setClickable(true); // nothing underneath gets the taps
+        f.setBackgroundColor(t.bg);
+        String bg = npBg();
+        if (bg.equals("video") && prefs.getString("np_video", null) != null) {
+            npVideo = new android.view.TextureView(this);
+            f.addView(npVideo, new FrameLayout.LayoutParams(-1, -1));
+            startVideo();
+        } else if (bg.equals("colours")) {
+            f.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{withAlpha(t.acc, t.light ? 90 : 120), t.bg, t.bg}));
+        } else {
+            npBgImage = new ImageView(this);
+            npBgImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            f.addView(npBgImage, new FrameLayout.LayoutParams(-1, -1));
+            if (bg.equals("picture")) npBgImage.setImageBitmap(npPicture());
+        }
+        if (!bg.equals("colours")) {
+            View shade = new View(this);
+            int dim = prefs.getInt("np_dim", 150);
+            shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{withAlpha(t.bg, dim), withAlpha(t.bg, Math.min(255, dim + 50))}));
+            f.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+        }
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(22), dp(10), dp(22), dp(18));
+        f.addView(col, new FrameLayout.LayoutParams(-1, -1));
+
+        // top bar
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(npIcon("⌄", 30, this::closeNowPlaying));
+        TextView head = label("Now playing", t.mute, 13, true);
+        head.setGravity(Gravity.CENTER);
+        top.addView(head, new LinearLayout.LayoutParams(0, -2, 1f));
+        npShuf = npIcon("⤮", 22, () -> { setShuffle(!shuffle); refresh(); });
+        top.addView(npShuf);
+        top.addView(npIcon("🎚", 20, this::openEqualizer));
+        top.addView(npIcon("🎨", 20, this::showPlayerLook));
+        top.addView(npIcon("⋮", 24, () -> { Song s = cur(); if (s != null) songMenu(s); }));
+        col.addView(top);
+
+        // cover (disk or picture) / lyrics, same space
+        FrameLayout stageBox = new FrameLayout(this);
+        npStage = new CoverStage(this);
+        boolean big = prefs.getBoolean("np_big", false);
+        FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(-1, -1);
+        int side = big ? 0 : dp(30);
+        sl.setMargins(side, dp(10), side, dp(10));
+        stageBox.addView(npStage, sl);
+        npLyricsBox = new ScrollView(this);
+        npLyricsText = label("", t.ink, 18, true);
+        npLyricsText.setLineSpacing(dp(6), 1f);
+        npLyricsText.setGravity(Gravity.CENTER_HORIZONTAL);
+        npLyricsText.setPadding(dp(8), dp(16), dp(8), dp(16));
+        npLyricsBox.addView(npLyricsText);
+        npLyricsBox.setVisibility(View.GONE);
+        npLyricsBox.setOnClickListener(v -> { npLyrics = false; refreshNowPlaying(); });
+        npLyricsText.setOnClickListener(v -> { npLyrics = false; refreshNowPlaying(); });
+        stageBox.addView(npLyricsBox, new FrameLayout.LayoutParams(-1, -1));
+        npStage.setOnClickListener(v -> { if (hasLyrics()) { npLyrics = true; refreshNowPlaying(); } });
+        col.addView(stageBox, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        // title + heart
+        LinearLayout tRow = new LinearLayout(this);
+        tRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        npTitle = label("", t.ink, 24, true);
+        npTitle.setSingleLine(true);
+        npTitle.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+        npTitle.setMarqueeRepeatLimit(-1);
+        npTitle.setSelected(true);
+        npArtist = label("", t.mute, 15, false);
+        npArtist.setSingleLine(true);
+        npArtist.setEllipsize(TextUtils.TruncateAt.END);
+        npArtist.setPadding(0, dp(4), 0, 0);
+        texts.addView(npTitle); texts.addView(npArtist);
+        tRow.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        npHeart = label("♡", t.ink, 30, false);
+        npHeart.setGravity(Gravity.CENTER);
+        npHeart.setOnClickListener(v -> toggleFavCurrent());
+        tRow.addView(npHeart, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        col.addView(tRow);
+
+        // lyrics chip
+        LinearLayout lRow = new LinearLayout(this);
+        lRow.setGravity(Gravity.CENTER_VERTICAL);
+        lRow.setPadding(0, dp(12), 0, dp(4));
+        npLyricsChip = label("", t.ink, 13, true);
+        npLyricsChip.setPadding(dp(12), dp(6), dp(12), dp(6));
+        npLyricsChip.setBackground(round(withAlpha(t.ink, 28), 14));
+        npLyricsChip.setOnClickListener(v -> {
+            if (!hasLyrics()) editLyrics();
+            else { npLyrics = !npLyrics; refreshNowPlaying(); }
+        });
+        npLyricsChip.setOnLongClickListener(v -> { editLyrics(); return true; });
+        lRow.addView(npLyricsChip);
+        col.addView(lRow);
+
+        // seek
+        npSeek = new SeekBar(this);
+        npSeek.getProgressDrawable().setTint(t.ink);
+        npSeek.getThumb().setTint(t.ink);
+        LinearLayout.LayoutParams skp = new LinearLayout.LayoutParams(-1, -2);
+        skp.setMargins(-dp(14), dp(14), -dp(14), 0);
+        col.addView(npSeek, skp);
+        npSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar b, int p, boolean fromUser) { if (fromUser) npCur.setText(fmt(p)); }
+            public void onStartTrackingTouch(SeekBar b) { npSeeking = true; }
+            public void onStopTrackingTouch(SeekBar b) {
+                if (player != null) player.seekTo(b.getProgress());
+                npSeeking = false;
+                updateSession();
+            }
+        });
+        LinearLayout times = new LinearLayout(this);
+        npCur = label("0:00", t.mute, 12, false);
+        npDur = label("0:00", t.mute, 12, false);
+        npDur.setGravity(Gravity.END);
+        times.addView(npCur, new LinearLayout.LayoutParams(0, -2, 1f));
+        times.addView(npDur, new LinearLayout.LayoutParams(0, -2, 1f));
+        col.addView(times);
+
+        // controls: repeat, previous, play, next, up next
+        LinearLayout ctl = new LinearLayout(this);
+        ctl.setGravity(Gravity.CENTER);
+        ctl.setPadding(0, dp(14), 0, dp(6));
+        npRep = ctlButton("↻", 24, false);
+        Button p = ctlButton("⏮", 26, false);
+        npPlay = ctlButton("▶", 28, true);
+        LinearLayout.LayoutParams bigLp = new LinearLayout.LayoutParams(dp(76), dp(76));
+        bigLp.setMargins(dp(14), 0, dp(14), 0);
+        npPlay.setLayoutParams(bigLp);
+        Button n = ctlButton("⏭", 26, false);
+        Button q = ctlButton("☰", 24, false);
+        for (Button b : new Button[]{npRep, p, npPlay, n, q}) {
+            if (b != npPlay) {
+                b.setTextColor(t.ink);
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) b.getLayoutParams();
+                lp.width = 0; lp.weight = 1;
+            }
+            ctl.addView(b);
+        }
+        npRep.setOnClickListener(v -> toggleRepeat());
+        p.setOnClickListener(v -> prev());
+        npPlay.setOnClickListener(v -> toggle());
+        n.setOnClickListener(v -> next());
+        q.setOnClickListener(v -> showQueue());
+        col.addView(ctl);
+
+        // swipe down on the top half to close
+        final float[] downY = {0};
+        f.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) downY[0] = e.getRawY();
+            else if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP && e.getRawY() - downY[0] > dp(120)) closeNowPlaying();
+            return true;
+        });
+        return f;
+    }
+
+    /** Puts the playing song into the Now playing screen. */
+    void refreshNowPlaying() {
+        if (!npOpen || npView == null || npTitle == null) return;
+        Song s = cur();
+        if (s == null) { closeNowPlaying(); return; }
+        boolean playing = isPlaying();
+        npTitle.setText(s.title);
+        String style = genreThemes() ? styleOf(s) : null;
+        npArtist.setText(s.artist + (style != null && GENRE_THEMES.containsKey(style) ? "  ·  " + style : ""));
+        boolean f = favs.contains(s.id);
+        npHeart.setText(f ? "♥" : "♡");
+        npHeart.setTextColor(f ? t.acc : t.ink);
+        npPlay.setText(playing ? "❚❚" : "▶");
+        npRep.setText(repeat ? "🔂" : "↻");
+        npRep.setTextColor(repeat ? t.acc : t.ink);
+        npShuf.setTextColor(shuffle ? t.acc : t.mute);
+        if (player != null) {
+            try { int d = player.getDuration(); npSeek.setMax(Math.max(d, 1)); npDur.setText(fmt(d)); } catch (Exception ignored) { }
+        }
+        boolean lyr = hasLyrics();
+        npLyricsChip.setText(lyr ? (npLyrics ? "🎤  Hide lyrics" : "🎤  Lyrics") : "🎤  No lyrics  ·  Add");
+        if (!lyr) npLyrics = false;
+        npLyricsText.setText(lyr ? lyricsOf(s) : "");
+        npLyricsBox.setVisibility(npLyrics ? View.VISIBLE : View.GONE);
+        npStage.setVisibility(npLyrics ? View.INVISIBLE : View.VISIBLE);
+        npStage.setSpinning(playing && npDisk());
+        if (s.id != npSongId) {
+            npSongId = s.id;
+            final long sid = s.id;
+            npStage.setArt(null);
+            loadArt(s, 700, b -> {
+                Song c = cur();
+                if (c == null || c.id != sid || npStage == null) return;
+                npStage.setArt(b);
+                if (npBgImage != null && npBg().equals("cover")) npBgImage.setImageBitmap(softBlur(b));
+            });
+        }
+    }
+
+    static Bitmap softBlur(Bitmap b) {
+        if (b == null) return null;
+        Bitmap small = Bitmap.createScaledBitmap(b, 16, 16, true);
+        Bitmap mid = Bitmap.createScaledBitmap(small, 64, 64, true);
+        return Bitmap.createScaledBitmap(mid, 256, 256, true);
+    }
+
+    Bitmap npPicture() {
+        if (npPic != null) return npPic;
+        String u = prefs.getString("np_pic", null);
+        if (u == null) return null;
+        try (java.io.InputStream in = getContentResolver().openInputStream(Uri.parse(u))) {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inSampleSize = 2;
+            npPic = BitmapFactory.decodeStream(in, null, o);
+        } catch (Exception e) { npPic = null; }
+        return npPic;
+    }
+
+    // ---------- background video: plays on repeat with no sound ----------
+    void startVideo() {
+        final String u = prefs.getString("np_video", null);
+        if (u == null || npVideo == null) return;
+        videoPos = Math.max(videoPos, prefs.getInt("np_video_pos", 0));
+        final android.view.TextureView tv = npVideo;
+        tv.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener() {
+            @Override public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture st, int w, int h) {
+                releaseVideoPlayer();
+                MediaPlayer vp = new MediaPlayer();
+                videoPlayer = vp;
+                videoReady = false;
+                try {
+                    vp.setDataSource(MainActivity.this, Uri.parse(u));
+                    vp.setSurface(new android.view.Surface(st));
+                    vp.setLooping(true);
+                    vp.setVolume(0f, 0f); // never any sound from the video
+                    vp.setOnVideoSizeChangedListener((mp, vw, vh) -> cropVideo(tv, vw, vh));
+                    vp.setOnPreparedListener(mp -> {
+                        videoReady = true;
+                        mp.setVolume(0f, 0f);
+                        cropVideo(tv, mp.getVideoWidth(), mp.getVideoHeight());
+                        if (videoPos > 0 && videoPos < mp.getDuration()) mp.seekTo(videoPos);
+                        mp.start();
+                    });
+                    vp.setOnErrorListener((mp, what, extra) -> { toast("Couldn't play that video"); return true; });
+                    vp.prepareAsync();
+                } catch (Exception e) {
+                    toast("Couldn't open that video. Choose it again in 🎨.");
+                    releaseVideoPlayer();
+                }
+            }
+            @Override public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture st, int w, int h) {
+                if (videoPlayer != null && videoReady) cropVideo(tv, videoPlayer.getVideoWidth(), videoPlayer.getVideoHeight());
+            }
+            @Override public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture st) {
+                releaseVideoPlayer();
+                return true;
+            }
+            @Override public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture st) { }
+        });
+    }
+
+    /** Fills the screen with the video without stretching it. */
+    void cropVideo(android.view.TextureView tv, int vw, int vh) {
+        int w = tv.getWidth(), h = tv.getHeight();
+        if (vw <= 0 || vh <= 0 || w <= 0 || h <= 0) return;
+        float scale = Math.max((float) w / vw, (float) h / vh);
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        m.setScale(vw * scale / w, vh * scale / h, w / 2f, h / 2f);
+        tv.setTransform(m);
+    }
+
+    void releaseVideoPlayer() {
+        MediaPlayer vp = videoPlayer;
+        videoPlayer = null;
+        if (vp == null) return;
+        try { if (videoReady) { videoPos = vp.getCurrentPosition(); prefs.edit().putInt("np_video_pos", videoPos).apply(); } } catch (Exception ignored) { }
+        videoReady = false;
+        try { vp.release(); } catch (Exception ignored) { }
+    }
+
+    void stopVideo() {
+        releaseVideoPlayer();
+        npVideo = null;
+        npBgImage = null;
+    }
+
+    // ---------- lyrics ----------
+    JSONObject lyricsStore() {
+        try { return new JSONObject(prefs.getString("lyrics", "{}")); } catch (Exception e) { return new JSONObject(); }
+    }
+
+    String lyricsOf(Song s) { return s == null ? "" : lyricsStore().optString(editKey(s), ""); }
+
+    boolean hasLyrics() { return !lyricsOf(cur()).trim().isEmpty(); }
+
+    void editLyrics() {
+        Song s = cur();
+        if (s == null) return;
+        EditText in = new EditText(this);
+        in.setText(lyricsOf(s));
+        in.setHint("Paste or type the lyrics here");
+        in.setMinLines(6);
+        in.setGravity(Gravity.TOP);
+        in.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(in);
+        dialog().setTitle("Lyrics: " + s.title).setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    try {
+                        JSONObject o = lyricsStore();
+                        String txt = in.getText().toString().trim();
+                        if (txt.isEmpty()) o.remove(editKey(s)); else o.put(editKey(s), txt);
+                        prefs.edit().putString("lyrics", o.toString()).apply();
+                    } catch (Exception ignored) { }
+                    npLyrics = hasLyrics();
+                    refreshNowPlaying();
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    void openEqualizer() {
+        Intent i = new Intent(android.media.audiofx.AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL);
+        if (player != null) i.putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, player.getAudioSessionId());
+        i.putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, getPackageName());
+        i.putExtra(android.media.audiofx.AudioEffect.EXTRA_CONTENT_TYPE, android.media.audiofx.AudioEffect.CONTENT_TYPE_MUSIC);
+        try { startActivityForResult(i, 4250); } catch (Exception e) { toast("This phone has no equalizer"); }
+    }
+
+    // ---------- Now playing look ----------
+    void showPlayerLook() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(20), dp(20), dp(12));
+        box.setBackground(round(t.card, 24));
+        box.addView(label("Player look", t.ink, 20, true));
+        final AlertDialog[] dlg = new AlertDialog[1];
+
+        box.addView(section("Cover"));
+        final String[] style = {prefs.getString("np_style", "disk")};
+        box.addView(choiceRow(new String[]{"💿 Disk", "🖼 Picture"}, () -> style[0].equals("disk") ? 0 : 1,
+                i -> style[0] = i == 0 ? "disk" : "picture"));
+        box.addView(label("Disk spins while the song plays. Picture shows the song's cover.", t.mute, 12, false));
+
+        box.addView(section("Cover size"));
+        final boolean[] big = {prefs.getBoolean("np_big", false)};
+        box.addView(choiceRow(new String[]{"Normal", "Big"}, () -> big[0] ? 1 : 0, i -> big[0] = i == 1));
+
+        box.addView(section("Background"));
+        final String[] keys = {"cover", "colours", "picture", "video"};
+        final String[] bg = {npBg()};
+        box.addView(choiceRow(new String[]{"Cover", "Colours", "Picture", "Video"}, () -> {
+            for (int i = 0; i < keys.length; i++) if (keys[i].equals(bg[0])) return i;
+            return 0;
+        }, i -> bg[0] = keys[i]));
+        box.addView(label("Cover = the song's cover, blurred. Video plays on repeat with no sound.", t.mute, 12, false));
+        LinearLayout pickRow = new LinearLayout(this);
+        pickRow.setPadding(0, dp(8), 0, 0);
+        Button pic = pill(prefs.getString("np_pic", null) == null ? "Choose picture" : "Change picture", false);
+        pic.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); pickMedia(PICK_NP_PIC, "image/*"); });
+        Button vid = pill(prefs.getString("np_video", null) == null ? "Choose video" : "Change video", false);
+        vid.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); pickMedia(PICK_NP_VIDEO, "video/*"); });
+        pickRow.addView(pic, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        LinearLayout.LayoutParams vl = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        vl.setMargins(dp(8), 0, 0, 0);
+        pickRow.addView(vid, vl);
+        box.addView(pickRow);
+
+        box.addView(section("How dark the background is"));
+        SeekBar dim = new SeekBar(this);
+        dim.setMax(230);
+        dim.setProgress(prefs.getInt("np_dim", 150));
+        box.addView(dim);
+
+        Button done = pill("Save", true);
+        LinearLayout.LayoutParams dpm = new LinearLayout.LayoutParams(-1, dp(46));
+        dpm.setMargins(0, dp(16), 0, 0);
+        box.addView(done, dpm);
+        done.setOnClickListener(v -> {
+            if (dlg[0] != null) dlg[0].dismiss();
+            prefs.edit().putString("np_style", style[0]).putBoolean("np_big", big[0])
+                    .putInt("np_dim", dim.getProgress()).putString("np_bg", bg[0]).apply();
+            if (bg[0].equals("picture") && prefs.getString("np_pic", null) == null) { pickMedia(PICK_NP_PIC, "image/*"); return; }
+            if (bg[0].equals("video") && prefs.getString("np_video", null) == null) { pickMedia(PICK_NP_VIDEO, "video/*"); return; }
+            if (npOpen) openNowPlaying(false);
+        });
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        dlg[0] = new AlertDialog.Builder(this).setView(scroll).create();
+        dlg[0].show();
+        if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    }
+
+    void pickMedia(int req, String type) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType(type);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try { startActivityForResult(i, req); } catch (Exception e) { toast("Couldn't open your files"); }
+    }
+
+    /** The big cover: a spinning disk with the cover in the middle, or the cover as a picture. */
+    class CoverStage extends View {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        final Path clip = new Path();
+        Bitmap art;
+        float angle = 0f, base = 0f;
+        ValueAnimator spin;
+        CoverStage(Context c) { super(c); }
+
+        void setArt(Bitmap b) { art = b; invalidate(); }
+
+        void setSpinning(boolean on) {
+            if (on) {
+                if (spin == null) {
+                    spin = ValueAnimator.ofFloat(0f, 360f);
+                    spin.setDuration(9000);
+                    spin.setRepeatCount(ValueAnimator.INFINITE);
+                    spin.setInterpolator(new LinearInterpolator());
+                    spin.addUpdateListener(a -> { angle = ((float) a.getAnimatedValue() + base) % 360f; invalidate(); });
+                }
+                if (!spin.isStarted()) { base = angle; spin.start(); }
+            } else if (spin != null && spin.isStarted()) {
+                float keep = angle;
+                spin.cancel();
+                angle = keep;
+                invalidate();
+            }
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            if (spin != null) spin.cancel();
+            super.onDetachedFromWindow();
+        }
+
+        void drawCover(Canvas c, RectF r) {
+            if (art != null) {
+                int w = art.getWidth(), h = art.getHeight(), sd = Math.min(w, h);
+                c.drawBitmap(art, new android.graphics.Rect((w - sd) / 2, (h - sd) / 2, (w - sd) / 2 + sd, (h - sd) / 2 + sd), r, p);
+            } else {
+                p.setShader(new android.graphics.LinearGradient(r.left, r.top, r.right, r.bottom, t.acc2, t.acc, android.graphics.Shader.TileMode.CLAMP));
+                c.drawRect(r, p);
+                p.setShader(null);
+                p.setColor(Color.WHITE);
+                p.setTextAlign(Paint.Align.CENTER);
+                p.setTextSize(r.width() * 0.35f);
+                c.drawText("♪", r.centerX(), r.centerY() + r.width() * 0.12f, p);
+            }
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            float side = Math.min(getWidth(), getHeight());
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = side / 2f;
+            if (side <= 0) return;
+            p.setStyle(Paint.Style.FILL);
+            if (npDisk()) {
+                // shadow, record, grooves, cover label, hole
+                p.setColor(withAlpha(Color.BLACK, 90));
+                c.drawCircle(cx, cy + r * 0.04f, r * 0.98f, p);
+                c.save();
+                c.rotate(angle, cx, cy);
+                p.setColor(Color.parseColor("#121116"));
+                c.drawCircle(cx, cy, r * 0.97f, p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Math.max(1f, side / 260f));
+                p.setColor(Color.parseColor("#26242C"));
+                for (float k = 0.93f; k > 0.5f; k -= 0.045f) c.drawCircle(cx, cy, r * k, p);
+                // light streak
+                p.setStrokeWidth(side / 30f);
+                p.setColor(withAlpha(Color.WHITE, 16));
+                c.drawArc(cx - r * 0.8f, cy - r * 0.8f, cx + r * 0.8f, cy + r * 0.8f, 200, 40, false, p);
+                c.drawArc(cx - r * 0.8f, cy - r * 0.8f, cx + r * 0.8f, cy + r * 0.8f, 20, 40, false, p);
+                p.setStyle(Paint.Style.FILL);
+                float lr = r * 0.46f;
+                clip.reset();
+                clip.addCircle(cx, cy, lr, Path.Direction.CW);
+                c.save();
+                c.clipPath(clip);
+                drawCover(c, new RectF(cx - lr, cy - lr, cx + lr, cy + lr));
+                c.restore();
+                p.setColor(Color.parseColor("#121116"));
+                c.drawCircle(cx, cy, r * 0.05f, p);
+                c.restore();
+            } else {
+                float half = r * 0.96f, rad = side * 0.06f;
+                RectF rr = new RectF(cx - half, cy - half, cx + half, cy + half);
+                p.setColor(withAlpha(Color.BLACK, 80));
+                c.drawRoundRect(new RectF(rr.left + side * 0.01f, rr.top + side * 0.03f, rr.right + side * 0.01f, rr.bottom + side * 0.03f), rad, rad, p);
+                clip.reset();
+                clip.addRoundRect(rr, rad, rad, Path.Direction.CW);
+                c.save();
+                c.clipPath(clip);
+                drawCover(c, rr);
+                c.restore();
+            }
+        }
     }
 
     // ---------- up next (the queue) ----------
@@ -2205,6 +2814,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         int keepPos = listView != null && (mode == SONGS || mode == FAVS || mode == ALBUM || mode == RECENT || mode == ALBUMS)
                 ? listView.getFirstVisiblePosition() : 0;
         if (record != null) record.setSpinning(false);
+        stopVideo();
+        npView = null;
+        screen = new FrameLayout(this);
         applyWindowColors();
 
         LinearLayout root = new LinearLayout(this);
@@ -2309,10 +2921,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             shade.setBackgroundColor(withAlpha(t.bg, prefs.getInt("bg_dim", 170)));
             frame.addView(shade, new FrameLayout.LayoutParams(-1, -1));
             frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
-            setContentView(frame);
-        } else setContentView(root);
+            screen.addView(frame, new FrameLayout.LayoutParams(-1, -1));
+        } else screen.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(screen);
         setMode(mode == GAME ? GAMES : mode);
         if (keepPos > 0 && listView != null) listView.setSelection(keepPos);
+        if (npOpen) openNowPlaying(false);
         refresh();
     }
 
@@ -2344,6 +2958,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         nowTexts.addView(nowTitle);
         nowTexts.addView(nowArtist);
         nowRow.addView(nowTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        View.OnClickListener openNp = v -> { if (cur() != null) openNowPlaying(true); };
+        nowTexts.setOnClickListener(openNp);
+        record.setOnClickListener(openNp);
         TextView queueBtn = label("☰", t.mute, 22, false);
         queueBtn.setGravity(Gravity.CENTER);
         queueBtn.setContentDescription("Up next");
@@ -2387,7 +3004,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         panel.addView(ctl);
 
         shufBtn.setOnClickListener(v -> { setShuffle(!shuffle); refresh(); });
-        repBtn.setOnClickListener(v -> { repeat = !repeat; prefs.edit().putBoolean("repeat", repeat).apply(); refresh(); });
+        repBtn.setOnClickListener(v -> toggleRepeat());
         prevBtn.setOnClickListener(v -> prev());
         nextBtn.setOnClickListener(v -> next());
         playBtn.setOnClickListener(v -> toggle());

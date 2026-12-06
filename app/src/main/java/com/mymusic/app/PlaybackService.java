@@ -19,10 +19,13 @@ public class PlaybackService extends Service {
         void toggle();
         void next();
         void prev();
+        void toggleRepeat();
+        void toggleFavCurrent();
     }
 
     static final int ID = 7;
-    static final String SHOW = "show", HIDE = "hide", TOGGLE = "toggle", NEXT = "next", PREV = "prev";
+    static final String SHOW = "show", HIDE = "hide", TOGGLE = "toggle", NEXT = "next", PREV = "prev",
+            REPEAT = "repeat", FAV = "fav";
 
     static Controller controller;
     static Notification pending;
@@ -68,6 +71,8 @@ public class PlaybackService extends Service {
             case TOGGLE: if (ctl != null) ctl.toggle(); break;
             case NEXT: if (ctl != null) ctl.next(); break;
             case PREV: if (ctl != null) ctl.prev(); break;
+            case REPEAT: if (ctl != null) ctl.toggleRepeat(); break;
+            case FAV: if (ctl != null) ctl.toggleFavCurrent(); break;
             case HIDE: stopSelf(); return START_NOT_STICKY;
             default: show(); break;
         }
