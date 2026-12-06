@@ -1443,6 +1443,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     void playList(List<Song> list, int index) {
         if (list.isEmpty()) return;
+        wrapped = false;
         original = new ArrayList<>(list);
         queue = new ArrayList<>(list);
         qi = Math.max(0, Math.min(index, queue.size() - 1));
@@ -1501,21 +1502,16 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
         player.setOnCompletionListener(mp -> {
             if (repeat) { mp.seekTo(0); mp.start(); refresh(); }
-            else if (qi >= queue.size() - 1) {
-                // end of the album/list: stay on the last song so you can go back and hear it again
-                atEnd = true;
-                refresh();
-            } else next();
+            else next();
         });
-        atEnd = false;
         if (start) { player.start(); addRecent(s.id); }
         prefs.edit().putLong("last", s.id).apply();
         refresh();
         applySongTheme();
     }
 
-    /** True after the last song of the list finished (nothing more to play). */
-    boolean atEnd = false;
+    /** True right after the list looped from the last song back to the first. */
+    boolean wrapped = false;
 
     boolean isPlaying() {
         try { return player != null && player.isPlaying(); } catch (Exception e) { return false; }
@@ -1527,16 +1523,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             else if (!all.isEmpty()) playList(all, 0);
             return;
         }
-        if (player.isPlaying()) player.pause();
-        else {
-            if (atEnd) { atEnd = false; player.seekTo(0); }
-            player.start();
-        }
+        if (player.isPlaying()) player.pause(); else player.start();
         refresh();
     }
 
     public void next() {
         if (queue.isEmpty()) return;
+        wrapped = qi >= queue.size() - 1; // album finished and starts again
         qi = (qi + 1) % queue.size();
         prepare(true);
     }
@@ -1545,16 +1538,11 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (queue.isEmpty()) return;
         int pos = 0;
         try { if (player != null) pos = player.getCurrentPosition(); } catch (Exception ignored) { }
-        // A finished list counts as "just ended": ⏮ goes back into the last song instead of to the start
-        if (atEnd && player != null) {
-            atEnd = false;
-            int d = player.getDuration();
-            player.seekTo(Math.max(0, d - 15000));
-            player.start();
-            refresh();
-            return;
-        }
-        if (player != null && pos > 3000) { player.seekTo(0); return; }
+        // Just looped back to the first song: ⏮ goes back to the album's last song
+        // (within the first 10 seconds, instead of only restarting the first song)
+        boolean backToLast = wrapped && qi == 0 && pos <= 10000;
+        if (!backToLast && player != null && pos > 3000) { player.seekTo(0); return; }
+        wrapped = false;
         qi = (qi - 1 + queue.size()) % queue.size();
         prepare(true);
     }
@@ -1796,7 +1784,6 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (at == qi) { toast("That song is playing now"); return; }
         if (at >= 0) { queue.remove(at); if (at < qi) qi--; }
         queue.add(s);
-        atEnd = false;
         toast("Plays last: " + s.title);
     }
 
@@ -2379,7 +2366,6 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             public void onStartTrackingTouch(SeekBar b) { userSeeking = true; }
             public void onStopTrackingTouch(SeekBar b) {
                 if (player != null) player.seekTo(b.getProgress());
-                atEnd = false;
                 userSeeking = false;
                 updateSession();
             }
