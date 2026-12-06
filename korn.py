@@ -2,18 +2,20 @@ import json, urllib.request, io
 from PIL import Image
 def j(u): return json.load(urllib.request.urlopen(u))
 want=['korn','life is peachy','follow the leader','issues','untouchables','see you on the other side']
-aid=max([a for a in j('https://api.deezer.com/search/artist?q=korn')['data'] if a['name'].lower()=='korn'],key=lambda a:a['nb_fan'])['id']
-albums=j(f'https://api.deezer.com/artist/{aid}/albums?limit=200')['data']
-print([a['title'] for a in albums])
+r=j('https://itunes.apple.com/search?term=korn&entity=album&attribute=artistTerm&limit=200&country=us')['results']
+albums=[a for a in r if a.get('artistName','').lower()=='korn']
+print([a['collectionName'] for a in albums])
 got=[]
 for w in want:
     for a in albums:
-        if a['title'].lower().split(' (')[0].strip()==w and a['cover_xl'] not in got: got.append(a['cover_xl']); break
+        if a['collectionName'].lower().split(' (')[0].strip()==w:
+            u=a['artworkUrl100'].replace('100x100bb','600x600bb')
+            if u not in got: got.append(u); break
 for a in albums:
     if len(got)>=4: break
-    if a.get('record_type')=='album' and a['cover_xl'] not in got: got.append(a['cover_xl'])
-print(got[:4])
-assert len(got)>=4
+    u=a['artworkUrl100'].replace('100x100bb','600x600bb')
+    if u not in got: got.append(u)
+print(got[:4]); assert len(got)>=4
 c=Image.new('RGB',(1000,1000))
 for i,u in enumerate(got[:4]):
     im=Image.open(io.BytesIO(urllib.request.urlopen(u).read())).convert('RGB').resize((500,500))
