@@ -29,7 +29,7 @@ for it in items:
         continue
     best = None
     for res in sorted(r.get('results', []), key=lambda x: -x.get('score', 0)):
-        if res.get('score', 0) < 0.85: break
+        if res.get('score', 0) < 0.80: break
         for rec in res.get('recordings', []):
             if rec.get('title') and rec.get('artists'):
                 best = (res['score'], rec); break
