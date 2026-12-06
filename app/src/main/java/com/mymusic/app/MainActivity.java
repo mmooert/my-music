@@ -129,7 +129,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     // ---------- data ----------
     static class Song {
-        long id; String title; String artist; String folder; long duration; Uri uri; String name; long size; long added; String path;
+        long id; String title; String artist; String folder; long duration; Uri uri; String name; long size; long added; String path; String genre;
     }
 
     static class Album {
@@ -414,7 +414,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.DATA,
                 MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.SIZE,
                 MediaStore.Audio.Media.IS_RINGTONE, MediaStore.Audio.Media.IS_NOTIFICATION, MediaStore.Audio.Media.IS_ALARM,
-                MediaStore.Audio.Media.DATE_ADDED};
+                MediaStore.Audio.Media.DATE_ADDED, Build.VERSION.SDK_INT >= 30 ? MediaStore.Audio.Media.GENRE : MediaStore.Audio.Media.TITLE};
         // every audio file Android knows about, not only the ones it marks as music
         try (Cursor c = getContentResolver().query(collection, cols, null, null,
                 MediaStore.Audio.Media.TITLE + " COLLATE NOCASE ASC")) {
@@ -436,6 +436,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     String path = c.getString(4);
                     s.path = path;
                     s.added = c.isNull(10) ? 0 : c.getLong(10);
+                    s.genre = Build.VERSION.SDK_INT >= 30 ? c.getString(11) : null;
                     applyEdit(s);
                     s.folder = "Other";
                     if (path != null) {
@@ -465,6 +466,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         refresh();
         if (pendingAction != null) { String pa = pendingAction; pendingAction = null; runAction(pa); }
         scanExtraFolders();
+        handler.postDelayed(this::checkNewSongs, 1200);
     }
 
     void rebuildFolderAlbums() {
@@ -687,7 +689,154 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     // ---------- "Find music" screen ----------
-    static final int PICK_FOLDER = 4242, PICK_COVER = 4243, PICK_FILE = 4244, PICK_BG = 4245;
+    static final int PICK_FOLDER = 4242, PICK_COVER = 4243, PICK_FILE = 4244, PICK_BG = 4245, ORGANIZE = 4246;
+
+    // ---------- auto organizer ----------
+    static final String ORG_ROOT = "Music/o/";
+    static final String[] STYLES = {"Anime, Games & Soundtracks", "Dreamy & Shoegaze", "Espanol", "Goth & Darkwave",
+            "Indie & Alternative", "International & Classics", "Metal", "Pop & Dance", "Rap & Hip-Hop", "Rock",
+            "Slowed, Hardstyle & Edits", "Soul, Funk & Chill", "Not sure"};
+    final List<Song> orgSongs = new ArrayList<>();
+    final List<String> orgStyles = new ArrayList<>();
+
+    static String styleFolderOf(Song s) {
+        if (s.path == null) return null;
+        String p = s.path.replace('\\', '/');
+        int i = p.indexOf("/" + ORG_ROOT);
+        if (i < 0) return null;
+        String rest = p.substring(i + ORG_ROOT.length() + 1);
+        int j = rest.indexOf('/');
+        return j < 0 ? "" : rest.substring(0, j);
+    }
+
+    static boolean has(String text, String... words) {
+        for (String w : words) if (text.contains(w)) return true;
+        return false;
+    }
+
+    /** Guesses a style folder from songs you already sorted, then from words in the name and the genre. */
+    String guessStyle(Song s, Map<String, Map<String, Integer>> known) {
+        String ar = s.artist == null ? "" : s.artist.toLowerCase(Locale.ROOT).trim();
+        String text = ((s.title == null ? "" : s.title) + " " + (s.name == null ? "" : s.name)).toLowerCase(Locale.ROOT);
+        if (has(text, "slowed", "sped up", "speed up", "nightcore", "hardstyle", "bass boost", "reverb", "phonk", "mashup", "8d audio", "looped", "tiktok"))
+            return "Slowed, Hardstyle & Edits";
+        if (!ar.isEmpty() && !ar.equals("unknown artist") && known.containsKey(ar)) {
+            String best = null; int n = 0;
+            for (Map.Entry<String, Integer> e : known.get(ar).entrySet()) if (e.getValue() > n) { n = e.getValue(); best = e.getKey(); }
+            if (best != null) return best;
+        }
+        if (has(text, " ost", "soundtrack", "anime", "opening", "op ", "ending", "undertale", "deltarune", "persona", "hololive",
+                "minecraft", "sonic", "pokemon", "zelda", "fnaf", "fnf", "friday night funkin", "ultrakill", "jojo", "evangelion"))
+            return "Anime, Games & Soundtracks";
+        String g = s.genre == null ? "" : s.genre.toLowerCase(Locale.ROOT);
+        String all = g + " " + text;
+        if (has(g, "metal", "core", "grind", "thrash", "doom")) return "Metal";
+        if (has(g, "shoegaze", "dream", "ambient", "slowcore", "lo-fi", "lofi")) return "Dreamy & Shoegaze";
+        if (has(g, "goth", "darkwave", "industrial", "post-punk", "ebm", "coldwave")) return "Goth & Darkwave";
+        if (has(g, "hip hop", "hip-hop", "rap", "trap", "drill")) return "Rap & Hip-Hop";
+        if (has(g, "soul", "funk", "r&b", "rnb", "jazz", "disco", "city pop", "chill")) return "Soul, Funk & Chill";
+        if (has(g, "latin", "reggaeton", "espa", "flamenco", "salsa", "bachata")) return "Espanol";
+        if (has(g, "indie", "alternative", "emo", "bedroom")) return "Indie & Alternative";
+        if (has(g, "pop", "dance", "edm", "house", "electro", "techno", "dubstep")) return "Pop & Dance";
+        if (has(g, "rock", "punk", "grunge")) return "Rock";
+        if (has(g, "classical", "world", "folk", "oldies", "greek")) return "International & Classics";
+        if (has(all, "remix", "edit", " x ")) return "Slowed, Hardstyle & Edits";
+        return "Not sure";
+    }
+
+    /** Finds songs outside Music/o (and ones still in Not sure) and works out where each one goes. */
+    void planOrganize(boolean includeNotSure) {
+        orgSongs.clear(); orgStyles.clear();
+        Map<String, Map<String, Integer>> known = new HashMap<>();
+        for (Song s : all) {
+            String f = styleFolderOf(s);
+            if (f == null || f.isEmpty() || f.equals("Not sure") || s.artist == null) continue;
+            String ar = s.artist.toLowerCase(Locale.ROOT).trim();
+            if (ar.equals("unknown artist")) continue;
+            Map<String, Integer> m = known.get(ar);
+            if (m == null) { m = new HashMap<>(); known.put(ar, m); }
+            Integer n = m.get(f); m.put(f, n == null ? 1 : n + 1);
+        }
+        for (Song s : all) {
+            if (s.path == null || s.id < 0) continue;
+            String f = styleFolderOf(s);
+            String low = s.path.toLowerCase(Locale.ROOT);
+            if (f != null && !(includeNotSure && f.equals("Not sure"))) continue;
+            if (f == null && (low.contains("/android/") || low.contains("record") || low.contains("ringtone")
+                    || low.contains("notification") || low.contains("whatsapp") || low.contains("viber"))) continue;
+            String st = guessStyle(s, known);
+            if (f != null && st.equals("Not sure")) continue; // nothing better to say about it
+            orgSongs.add(s); orgStyles.add(st);
+        }
+    }
+
+    void showOrganize() {
+        planOrganize(true);
+        if (orgSongs.isEmpty()) {
+            dialog().setTitle("Auto-organize").setMessage("Everything is already sorted into Music/o. 🎉")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        TreeMap<String, Integer> counts = new TreeMap<>();
+        StringBuilder list = new StringBuilder();
+        for (int i = 0; i < orgSongs.size(); i++) {
+            Integer n = counts.get(orgStyles.get(i)); counts.put(orgStyles.get(i), n == null ? 1 : n + 1);
+            if (i < 40) list.append("• ").append(orgSongs.get(i).title).append("  →  ").append(orgStyles.get(i)).append('\n');
+        }
+        if (orgSongs.size() > 40) list.append("…and ").append(orgSongs.size() - 40).append(" more\n");
+        StringBuilder head = new StringBuilder();
+        for (Map.Entry<String, Integer> e : counts.entrySet()) head.append(e.getKey()).append(": ").append(e.getValue()).append('\n');
+        dialog().setTitle("Sort " + orgSongs.size() + " song" + (orgSongs.size() == 1 ? "" : "s") + "?")
+                .setMessage(head + "\n" + list + "\nThey get moved into Music/o, in the folder for their style. Android will ask you to allow it.")
+                .setPositiveButton("Sort them", (d, w) -> startOrganize())
+                .setNegativeButton("Not now", null).show();
+    }
+
+    void startOrganize() {
+        if (Build.VERSION.SDK_INT < 30) {
+            android.widget.Toast.makeText(this, "Auto-organize needs Android 11 or newer", android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        List<Uri> uris = new ArrayList<>();
+        for (Song s : orgSongs) uris.add(s.uri);
+        try {
+            android.app.PendingIntent pi = MediaStore.createWriteRequest(getContentResolver(), uris);
+            startIntentSenderForResult(pi.getIntentSender(), ORGANIZE, null, 0, 0, 0);
+        } catch (Exception e) {
+            android.widget.Toast.makeText(this, "Couldn't ask to move the songs", android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    void finishOrganize() {
+        int moved = 0;
+        for (int i = 0; i < orgSongs.size(); i++) {
+            try {
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put(MediaStore.Audio.Media.RELATIVE_PATH, ORG_ROOT + orgStyles.get(i) + "/");
+                if (getContentResolver().update(orgSongs.get(i).uri, v, null, null) > 0) moved++;
+            } catch (Exception ignored) { }
+        }
+        android.widget.Toast.makeText(this, "Sorted " + moved + " song" + (moved == 1 ? "" : "s"), android.widget.Toast.LENGTH_LONG).show();
+        orgSongs.clear(); orgStyles.clear();
+        loadSongs();
+    }
+
+    /** After songs load: if new songs showed up outside Music/o, offer to sort them. */
+    void checkNewSongs() {
+        if (!prefs.getBoolean("auto_org", true) || Build.VERSION.SDK_INT < 30) return;
+        planOrganize(false);
+        Set<String> seen = new HashSet<>(prefs.getStringSet("org_seen", new HashSet<>()));
+        List<Song> fresh = new ArrayList<>();
+        for (Song s : orgSongs) if (!seen.contains(editKey(s))) fresh.add(s);
+        if (fresh.isEmpty()) return;
+        for (Song s : fresh) seen.add(editKey(s));
+        prefs.edit().putStringSet("org_seen", seen).apply();
+        dialog().setTitle("New songs found")
+                .setMessage(fresh.size() + " new song" + (fresh.size() == 1 ? "" : "s") + " aren't sorted yet. Want me to put them in the right style folders?")
+                .setPositiveButton("Show me", (d, w) -> showOrganize())
+                .setNeutralButton("Never ask", (d, w) -> prefs.edit().putBoolean("auto_org", false).apply())
+                .setNegativeButton("Not now", null).show();
+    }
 
     // ---------- customize ----------
     static final int[] ACCENTS = {0, 0xFFFF4F6D, 0xFFFF8A00, 0xFFF5C400, 0xFF2ED47A, 0xFF00C2B8, 0xFF2F9BFF,
@@ -1083,6 +1232,18 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             up.setMargins(0, 0, 0, dp(8));
             box.addView(unhide, up);
         }
+        Button org = pill("✨ Auto-organize my songs", true);
+        org.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); showOrganize(); });
+        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(-1, dp(44));
+        op.setMargins(0, 0, 0, dp(8));
+        box.addView(org, op);
+        android.widget.CheckBox autoC = new android.widget.CheckBox(this);
+        autoC.setText("Ask me to sort new songs when they show up");
+        autoC.setTextColor(t.ink);
+        autoC.setButtonTintList(android.content.res.ColorStateList.valueOf(t.acc));
+        autoC.setChecked(prefs.getBoolean("auto_org", true));
+        autoC.setOnCheckedChangeListener((cb, on) -> prefs.edit().putBoolean("auto_org", on).apply());
+        box.addView(autoC);
         Button reread = pill("↻ Read names, creators & covers again", false);
         reread.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); rereadInfo(); });
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, dp(42));
@@ -1124,6 +1285,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == ORGANIZE) { if (res == RESULT_OK) finishOrganize(); return; }
         if (req == PICK_COVER || req == PICK_FILE || req == PICK_BG) { onPicked(req, res, data); return; }
         if (req != PICK_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;
         Uri tree = data.getData();
