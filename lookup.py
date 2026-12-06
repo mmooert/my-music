@@ -13,7 +13,7 @@ def get(url):
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.read()
 
-items = json.load(open('fps.json'))
+items = json.load(open('fps.json'))  # run 2
 os.makedirs('covers', exist_ok=True)
 found = {}
 for it in items:
