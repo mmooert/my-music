@@ -96,6 +96,19 @@ final class Converter {
         return out;
     }
 
+    /** The address of a video's sound, to listen before converting. */
+    static String audioUrl(String videoUrl) throws Exception {
+        init();
+        StreamInfo info = StreamInfo.getInfo(videoUrl);
+        AudioStream best = null;
+        for (AudioStream a : info.getAudioStreams()) {
+            if (!a.isUrl() || a.getDeliveryMethod() != DeliveryMethod.PROGRESSIVE_HTTP) continue;
+            if (best == null || score(a) > score(best)) best = a;
+        }
+        if (best == null) throw new IOException("Couldn't find the sound for this video");
+        return best.getContent();
+    }
+
     static final Pattern URL_IN_TEXT = Pattern.compile("https?://\\S+");
 
     /** Finds the link inside shared text like "Check this out https://youtu.be/xyz". */

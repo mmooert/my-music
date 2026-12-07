@@ -1570,6 +1570,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     void prepare(boolean start) {
         Song s = cur();
         if (s == null) return;
+        if (start) stopPreview();
         if (player != null) player.release();
         player = new MediaPlayer();
         player.setAudioAttributes(new AudioAttributes.Builder()
@@ -1609,7 +1610,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             else if (!all.isEmpty()) playList(all, 0);
             return;
         }
-        if (player.isPlaying()) player.pause(); else player.start();
+        if (player.isPlaying()) player.pause(); else { stopPreview(); player.start(); }
         refresh();
     }
 
@@ -1701,6 +1702,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (record != null) record.setSpinning(false);
         if (player != null) { player.release(); player = null; }
         stopVideo();
+        stopPreview();
         if (updateReceiver != null) { try { unregisterReceiver(updateReceiver); } catch (Exception ignored) { } updateReceiver = null; }
         PlaybackService.controller = null;
         PlaybackService.stop(this);
@@ -2696,7 +2698,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         ScrollView sc = new ScrollView(this);
         sc.addView(box);
         dlg[0] = new AlertDialog.Builder(this).setView(sc).create();
-        dlg[0].setOnDismissListener(d -> convertUi = null);
+        dlg[0].setOnDismissListener(d -> { convertUi = null; stopPreview(); });
         dlg[0].show();
         if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         if (autoStart && converter == null && prefill != null) startConvert(prefill, kb[0], look.isChecked());
@@ -2737,12 +2739,77 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         texts.addView(ti);
         texts.addView(up);
         row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button play = pill(ic(h.url.equals(previewUrl) ? R.drawable.ic_pause : R.drawable.ic_play), false);
+        play.setContentDescription("Listen first");
+        play.setOnClickListener(v -> { pick.run(); togglePreview(h, play); });
+        row.addView(play);
         Button dl = pill(ic(R.drawable.ic_download), true);
         dl.setContentDescription("Convert to MP3");
-        dl.setOnClickListener(v -> convert.run());
+        dl.setOnClickListener(v -> { stopPreview(); convert.run(); });
         row.addView(dl);
-        row.setOnClickListener(v -> pick.run());
+        row.setOnClickListener(v -> { pick.run(); togglePreview(h, play); });
         return row;
+    }
+
+    // ---------- listen to a search result before converting ----------
+    MediaPlayer previewPlayer;
+    String previewUrl;      // video being previewed
+    Button previewBtn;      // its play button
+    boolean previewLoading = false;
+
+    void togglePreview(Converter.Hit h, Button btn) {
+        if (h.url.equals(previewUrl)) {
+            if (previewLoading) return;
+            if (previewPlayer != null && previewPlayer.isPlaying()) { previewPlayer.pause(); btn.setText(ic(R.drawable.ic_play)); }
+            else if (previewPlayer != null) { pauseMainForPreview(); previewPlayer.start(); btn.setText(ic(R.drawable.ic_pause)); }
+            return;
+        }
+        stopPreview();
+        previewUrl = h.url;
+        previewBtn = btn;
+        previewLoading = true;
+        btn.setText(ic(R.drawable.ic_more_horiz)); // loading
+        pauseMainForPreview();
+        final String vurl = h.url;
+        pool.execute(() -> {
+            String audio = null, err = null;
+            try { audio = Converter.audioUrl(vurl); } catch (Throwable e) { err = Converter.friendly(e); }
+            final String fa = audio, fe = err;
+            handler.post(() -> {
+                if (!vurl.equals(previewUrl)) return; // another one was picked meanwhile
+                if (fe != null) { toast(fe); stopPreview(); return; }
+                try {
+                    MediaPlayer mp = new MediaPlayer();
+                    previewPlayer = mp;
+                    mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+                    Map<String, String> headers = new HashMap<>();
+                    headers.put("User-Agent", NpDownloader.USER_AGENT);
+                    mp.setDataSource(this, Uri.parse(fa), headers);
+                    mp.setOnPreparedListener(x -> {
+                        if (previewPlayer != x) return;
+                        previewLoading = false;
+                        x.start();
+                        if (previewBtn != null) previewBtn.setText(ic(R.drawable.ic_pause));
+                    });
+                    mp.setOnCompletionListener(x -> { if (previewBtn != null) previewBtn.setText(ic(R.drawable.ic_play)); });
+                    mp.setOnErrorListener((x, what, extra) -> { toast("Couldn't play this one"); stopPreview(); return true; });
+                    mp.prepareAsync();
+                } catch (Exception e) { toast("Couldn't play this one"); stopPreview(); }
+            });
+        });
+    }
+
+    void pauseMainForPreview() {
+        if (player != null && player.isPlaying()) { player.pause(); refresh(); }
+    }
+
+    void stopPreview() {
+        if (previewPlayer != null) { try { previewPlayer.release(); } catch (Exception ignored) { } previewPlayer = null; }
+        if (previewBtn != null) previewBtn.setText(ic(R.drawable.ic_play));
+        previewBtn = null;
+        previewUrl = null;
+        previewLoading = false;
     }
 
     String clipboardLink() {
@@ -2755,6 +2822,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     void startConvert(String text, int kbps, boolean lookup) {
+        stopPreview();
         String url = Converter.findUrl(text);
         if (url == null) { toast("Paste a link first"); return; }
         if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
