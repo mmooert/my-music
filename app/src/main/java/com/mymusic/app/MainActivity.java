@@ -261,6 +261,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         else askPermission();
         handler.post(ticker);
         handleIntent(getIntent());
+        if (System.currentTimeMillis() - prefs.getLong("upd_checked", 0) > 12L * 3600 * 1000)
+            handler.postDelayed(() -> checkForUpdate(false), 4000);
     }
 
     @Override
@@ -736,7 +738,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     // ---------- "Find music" screen ----------
     static final int PICK_FOLDER = 4242, PICK_COVER = 4243, PICK_FILE = 4244, PICK_BG = 4245, ORGANIZE = 4246,
-            PICK_NP_PIC = 4248, PICK_NP_VIDEO = 4249;
+            PICK_NP_PIC = 4248, PICK_NP_VIDEO = 4249, BACKUP_SAVE = 4251, BACKUP_OPEN = 4252;
 
     // ---------- auto organizer ----------
     static final String ORG_ROOT = "Music/o/";
@@ -1314,6 +1316,39 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout.LayoutParams aul = new LinearLayout.LayoutParams(-1, dp(44));
         aul.setMargins(0, 0, 0, dp(8));
         box.addView(auto, aul);
+        TextView keepH = label("Updates & backup", t.ink, 16, true);
+        keepH.setPadding(0, dp(12), 0, dp(4));
+        box.addView(keepH);
+        box.addView(label("You have version " + versionName() + ".", t.mute, 13, false));
+        Button upd = pill("⬆ Check for updates", false);
+        upd.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); checkForUpdate(true); });
+        LinearLayout.LayoutParams upl = new LinearLayout.LayoutParams(-1, dp(42));
+        upl.setMargins(0, dp(6), 0, dp(6));
+        box.addView(upd, upl);
+        LinearLayout bRow = new LinearLayout(this);
+        Button bk = pill("💾 Back up", false);
+        bk.setOnClickListener(v -> {
+            if (dlg[0] != null) dlg[0].dismiss();
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/json");
+            i.putExtra(Intent.EXTRA_TITLE, "MyMusic-backup.json");
+            try { startActivityForResult(i, BACKUP_SAVE); } catch (Exception ignored) { }
+        });
+        Button rs = pill("📂 Restore", false);
+        rs.setOnClickListener(v -> {
+            if (dlg[0] != null) dlg[0].dismiss();
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            try { startActivityForResult(i, BACKUP_OPEN); } catch (Exception ignored) { }
+        });
+        bRow.addView(bk, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        LinearLayout.LayoutParams rsl = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        rsl.setMargins(dp(8), 0, 0, 0);
+        bRow.addView(rs, rsl);
+        box.addView(bRow);
+        box.addView(label("Backup keeps favorites, albums, names, covers, lyrics and your looks.", t.mute, 12, false));
 
         Set<String> hs = prefs.getStringSet("hidden_songs", new HashSet<>());
         if (!hs.isEmpty()) {
@@ -1382,6 +1417,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         super.onActivityResult(req, res, data);
         if (req == ORGANIZE) { if (res == RESULT_OK) finishOrganize(); return; }
         if (req == DELETE_REQ) { onDeleteAllowed(res); return; }
+        if (req == BACKUP_SAVE || req == BACKUP_OPEN) {
+            if (res == RESULT_OK && data != null && data.getData() != null) {
+                if (req == BACKUP_SAVE) writeBackup(data.getData()); else readBackup(data.getData());
+            }
+            return;
+        }
         if (req == PICK_COVER || req == PICK_FILE || req == PICK_BG) { onPicked(req, res, data); return; }
         if (req == PICK_NP_PIC || req == PICK_NP_VIDEO) {
             if (res != RESULT_OK || data == null || data.getData() == null) return;
@@ -1648,6 +1689,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (record != null) record.setSpinning(false);
         if (player != null) { player.release(); player = null; }
         stopVideo();
+        if (updateReceiver != null) { try { unregisterReceiver(updateReceiver); } catch (Exception ignored) { } updateReceiver = null; }
         PlaybackService.controller = null;
         PlaybackService.stop(this);
         MusicWidget.playing = false;
@@ -2460,6 +2502,198 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
     }
 
+
+
+    // ---------- updates: download the newest version and install it over this one ----------
+    static final String RELEASE_API = "https://api.github.com/repos/mmooert/my-music/releases/tags/latest";
+    long updateDownload = -1;
+    android.content.BroadcastReceiver updateReceiver;
+
+    long versionCode() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+        } catch (Exception e) { return 0; }
+    }
+
+    String versionName() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return "?"; }
+    }
+
+    void checkForUpdate(boolean manual) {
+        prefs.edit().putLong("upd_checked", System.currentTimeMillis()).apply();
+        AlertDialog wait = manual ? dialog().setMessage("Checking for a new version…").show() : null;
+        pool.execute(() -> {
+            long newest = -1;
+            String name = null, apk = null;
+            try {
+                JSONObject r = new JSONObject(httpGet(RELEASE_API));
+                String body = r.optString("body", "");
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("Version code:\\s*(\\d+)").matcher(body);
+                if (m.find()) newest = Long.parseLong(m.group(1));
+                java.util.regex.Matcher n = java.util.regex.Pattern.compile("Version:\\s*([0-9.]+)").matcher(body);
+                if (n.find()) name = n.group(1);
+                JSONArray as = r.optJSONArray("assets");
+                for (int i = 0; as != null && i < as.length(); i++) {
+                    JSONObject a = as.getJSONObject(i);
+                    if (a.optString("name").endsWith(".apk")) apk = a.optString("browser_download_url");
+                }
+            } catch (Exception ignored) { }
+            final long nv = newest; final String nn = name, url = apk;
+            handler.post(() -> {
+                if (wait != null) try { wait.dismiss(); } catch (Exception ignored) { }
+                if (url == null || nv < 0) { if (manual) toast("Couldn't check right now. Is the internet on?"); return; }
+                if (nv <= versionCode()) { if (manual) toast("You have the newest version (" + versionName() + ") ✓"); return; }
+                if (!manual && prefs.getLong("upd_skip", -1) == nv) return;
+                dialog().setTitle("New version" + (nn == null ? "" : " " + nn) + " 🎉")
+                        .setMessage("A newer My Music is ready. It installs over this one, so your songs, favorites and albums stay.")
+                        .setPositiveButton("Update", (d, w) -> downloadUpdate(url))
+                        .setNeutralButton("Skip this one", (d, w) -> prefs.edit().putLong("upd_skip", nv).apply())
+                        .setNegativeButton("Later", null).show();
+            });
+        });
+    }
+
+    void downloadUpdate(String url) {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            dialog().setTitle("One-time permission")
+                    .setMessage("Android needs you to allow My Music to install its own updates. Turn on \"Allow from this source\", come back, and tap Update again.")
+                    .setPositiveButton("Open settings", (d, w) -> {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                        } catch (Exception e) { openInBrowser(url); }
+                    })
+                    .setNegativeButton("Cancel", null).show();
+            return;
+        }
+        try {
+            File old = new File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS), "MyMusic-update.apk");
+            if (old.exists()) old.delete();
+            android.app.DownloadManager dm = (android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(Uri.parse(url))
+                    .setTitle("My Music update")
+                    .setMimeType("application/vnd.android.package-archive")
+                    .setDestinationInExternalFilesDir(this, android.os.Environment.DIRECTORY_DOWNLOADS, "MyMusic-update.apk")
+                    .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE);
+            if (updateReceiver == null) {
+                updateReceiver = new android.content.BroadcastReceiver() {
+                    @Override public void onReceive(Context c, Intent i) {
+                        long id = i.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+                        if (id == updateDownload) installUpdate(id);
+                    }
+                };
+                android.content.IntentFilter f = new android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+                if (Build.VERSION.SDK_INT >= 33) registerReceiver(updateReceiver, f, Context.RECEIVER_EXPORTED);
+                else registerReceiver(updateReceiver, f);
+            }
+            updateDownload = dm.enqueue(r);
+            toast("Downloading the update…");
+        } catch (Exception e) { openInBrowser(url); }
+    }
+
+    void installUpdate(long id) {
+        try {
+            android.app.DownloadManager dm = (android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            Uri u = dm.getUriForDownloadedFile(id);
+            if (u == null) { toast("The download didn't finish. Try again."); return; }
+            Intent i = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(u, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) { toast("Couldn't open the update. Find MyMusic-update.apk in your downloads."); }
+    }
+
+    void openInBrowser(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) { }
+    }
+
+    // ---------- backup & restore ----------
+    void writeBackup(Uri dest) {
+        pool.execute(() -> {
+            boolean ok = false;
+            try {
+                JSONObject root = new JSONObject();
+                root.put("app", "MyMusic");
+                root.put("version", versionCode());
+                JSONObject p = new JSONObject();
+                for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
+                    Object v = e.getValue();
+                    JSONObject o = new JSONObject();
+                    if (v instanceof String) { o.put("s", v); }
+                    else if (v instanceof Boolean) { o.put("b", v); }
+                    else if (v instanceof Integer) { o.put("i", v); }
+                    else if (v instanceof Long) { o.put("l", v); }
+                    else if (v instanceof Float) { o.put("f", (double) (Float) v); }
+                    else if (v instanceof Set) { JSONArray a = new JSONArray(); for (Object x : (Set<?>) v) a.put(String.valueOf(x)); o.put("set", a); }
+                    else continue;
+                    p.put(e.getKey(), o);
+                }
+                root.put("prefs", p);
+                JSONObject covers = new JSONObject();
+                File[] fs = new File(getFilesDir(), "covers").listFiles();
+                if (fs != null) for (File f : fs) {
+                    byte[] d = java.nio.file.Files.readAllBytes(f.toPath());
+                    covers.put(f.getName(), android.util.Base64.encodeToString(d, android.util.Base64.NO_WRAP));
+                }
+                root.put("covers", covers);
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(dest, "wt")) {
+                    out.write(root.toString().getBytes("UTF-8"));
+                }
+                ok = true;
+            } catch (Exception ignored) { }
+            final boolean fok = ok;
+            handler.post(() -> toast(fok ? "Backed up ✓ Keep the file somewhere safe." : "Couldn't save the backup"));
+        });
+    }
+
+    void readBackup(Uri src) {
+        pool.execute(() -> {
+            String err = null;
+            try {
+                String txt;
+                try (java.io.InputStream in = getContentResolver().openInputStream(src)) {
+                    java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[65536]; int n;
+                    while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+                    txt = b.toString("UTF-8");
+                }
+                JSONObject root = new JSONObject(txt);
+                if (!"MyMusic".equals(root.optString("app"))) throw new Exception("not a My Music backup");
+                JSONObject p = root.getJSONObject("prefs");
+                SharedPreferences.Editor ed = prefs.edit().clear();
+                java.util.Iterator<String> keys = p.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    JSONObject o = p.getJSONObject(k);
+                    if (o.has("s")) ed.putString(k, o.getString("s"));
+                    else if (o.has("b")) ed.putBoolean(k, o.getBoolean("b"));
+                    else if (o.has("i")) ed.putInt(k, o.getInt("i"));
+                    else if (o.has("l")) ed.putLong(k, o.getLong("l"));
+                    else if (o.has("f")) ed.putFloat(k, (float) o.getDouble("f"));
+                    else if (o.has("set")) { Set<String> set = new HashSet<>(); JSONArray a = o.getJSONArray("set"); for (int i = 0; i < a.length(); i++) set.add(a.getString(i)); ed.putStringSet(k, set); }
+                }
+                ed.commit();
+                JSONObject covers = root.optJSONObject("covers");
+                if (covers != null) {
+                    File dir = new File(getFilesDir(), "covers");
+                    dir.mkdirs();
+                    java.util.Iterator<String> ck = covers.keys();
+                    while (ck.hasNext()) {
+                        String name = ck.next();
+                        if (name.contains("/") || name.contains("..")) continue;
+                        java.nio.file.Files.write(new File(dir, name).toPath(), android.util.Base64.decode(covers.getString(name), android.util.Base64.DEFAULT));
+                    }
+                }
+            } catch (Exception e) { err = "Couldn't restore: that file isn't a My Music backup"; }
+            final String ferr = err;
+            handler.post(() -> {
+                if (ferr != null) { toast(ferr); return; }
+                toast("Restored ✓");
+                if (player != null) { player.release(); player = null; }
+                recreate();
+            });
+        });
+    }
 
     // ---------- find a song's cover & creator online ----------
     static class Match {

@@ -2,3 +2,8 @@
 build/
 app/build/
 local.properties
+
+# signing key: kept in the MYMUSIC_KEYSTORE GitHub secret, never in the repo
+app/mymusic.keystore
+*.keystore
+*.jks

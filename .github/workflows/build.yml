@@ -18,6 +18,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - name: Get signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.MYMUSIC_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > app/mymusic.keystore; fi
+          if [ ! -f app/mymusic.keystore ]; then echo "::error::No signing key: updates would not install over the old app"; exit 1; fi
       - name: Build APK
         run: gradle assembleDebug --no-daemon
       - name: Rename APK
@@ -27,4 +33,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest MyMusic.apk --title "My Music" --notes "Tap MyMusic.apk below to download the app."
+          VC=$(grep -oP 'versionCode \K[0-9]+' app/build.gradle)
+          VN=$(grep -oP 'versionName "\K[^"]+' app/build.gradle)
+          gh release create latest MyMusic.apk --title "My Music $VN" --notes "Tap MyMusic.apk below to download the app.
+
+          Version: $VN
+          Version code: $VC"
