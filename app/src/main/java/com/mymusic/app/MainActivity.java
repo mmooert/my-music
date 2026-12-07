@@ -2526,6 +2526,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     int convPercent = 0;
     Converter.Result convResult;
     String convLink = "";
+    /** Songs waiting their turn: {link, name to show, kbps, look up online "1"/"0"}. */
+    final List<String[]> convLine = new ArrayList<>();
+    int convDone = 0;
 
     void showConvert(String prefill, boolean autoStart) {
         final AlertDialog[] dlg = new AlertDialog[1];
@@ -2622,9 +2625,16 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(t.acc));
         ct.addView(name); ct.addView(status); ct.addView(bar, new LinearLayout.LayoutParams(-1, dp(10)));
         card.addView(ct, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button stop = pill(ic(R.drawable.ic_close), false);
+        stop.setContentDescription("Stop this one");
+        stop.setOnClickListener(v -> { if (converter != null) converter.cancelled = true; });
+        card.addView(stop);
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
         cardLp.setMargins(0, dp(12), 0, 0);
         box.addView(card, cardLp);
+        LinearLayout waitBox = new LinearLayout(this);
+        waitBox.setOrientation(LinearLayout.VERTICAL);
+        box.addView(waitBox);
 
         LinearLayout btns = new LinearLayout(this);
         btns.setPadding(0, dp(14), 0, 0);
@@ -2641,7 +2651,31 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             boolean busy = converter != null;
             Converter.Result r = convResult;
             card.setVisibility(busy || r != null ? View.VISIBLE : View.GONE);
-            go.setText(busy ? "Stop" : r != null && r.error == null ? "Convert another" : "Convert");
+            stop.setVisibility(busy ? View.VISIBLE : View.GONE);
+            go.setText(busy ? "Add to line" : r != null && r.error == null ? "Convert another" : "Convert");
+            waitBox.removeAllViews();
+            if (!convLine.isEmpty()) {
+                TextView wh = label("Waiting in line (" + convLine.size() + ")", t.ink, 14, true);
+                wh.setPadding(0, dp(10), 0, dp(2));
+                waitBox.addView(wh);
+                for (int i = 0; i < convLine.size(); i++) {
+                    final String[] item = convLine.get(i);
+                    LinearLayout wr = new LinearLayout(this);
+                    wr.setGravity(Gravity.CENTER_VERTICAL);
+                    TextView num = label((i + 1) + ".", t.mute, 13, false);
+                    wr.addView(num, new LinearLayout.LayoutParams(dp(24), -2));
+                    TextView wn = label(item[1], t.ink, 13, false);
+                    wn.setSingleLine(true);
+                    wn.setEllipsize(TextUtils.TruncateAt.END);
+                    wr.addView(wn, new LinearLayout.LayoutParams(0, -2, 1f));
+                    TextView x = label(ic(R.drawable.ic_close), t.mute, 16, false);
+                    x.setGravity(Gravity.CENTER);
+                    x.setContentDescription("Take out of the line");
+                    x.setOnClickListener(v -> { convLine.remove(item); if (convertUi != null) convertUi.run(); });
+                    wr.addView(x, new LinearLayout.LayoutParams(dp(40), dp(36)));
+                    waitBox.addView(wr);
+                }
+            }
             bar.setProgress(convPercent);
             bar.setVisibility(busy ? View.VISIBLE : View.GONE);
             if (busy) { name.setText(convLink); status.setText(convStatus); }
@@ -2656,11 +2690,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
         close.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); });
         go.setOnClickListener(v -> {
-            if (converter != null) { converter.cancelled = true; return; }
+            if (converter != null) {
+                if (Converter.findUrl(in.getText().toString()) == null) { toast("Paste a link or tap the download button on a search result"); return; }
+                startConvert(in.getText().toString(), null, kb[0], look.isChecked());
+                return;
+            }
             if (convResult != null && convResult.error == null && Converter.findUrl(in.getText().toString()) != null
                     && in.getText().toString().equals(convLink)) { in.setText(""); convResult = null; convertUi.run(); return; }
             prefs.edit().putInt("conv_kbps", kb[0]).putBoolean("conv_lookup", look.isChecked()).apply();
-            startConvert(in.getText().toString(), kb[0], look.isChecked());
+            startConvert(in.getText().toString(), null, kb[0], look.isChecked());
         });
 
         Runnable doSearch = () -> {
@@ -2684,10 +2722,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     if (fh == null || fh.isEmpty()) { sMsg.setText("Nothing found. Try other words."); return; }
                     sMsg.setVisibility(View.GONE);
                     for (Converter.Hit h : fh) results.addView(searchRow(h, () -> {
-                        in.setText(h.url);
-                        if (converter != null) { toast("Wait for the song that's converting now"); return; }
                         prefs.edit().putInt("conv_kbps", kb[0]).putBoolean("conv_lookup", look.isChecked()).apply();
-                        startConvert(h.url, kb[0], look.isChecked());
+                        startConvert(h.url, h.title, kb[0], look.isChecked());
                     }, () -> in.setText(h.url)));
                 });
             });
@@ -2701,7 +2737,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         dlg[0].setOnDismissListener(d -> { convertUi = null; stopPreview(); });
         dlg[0].show();
         if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        if (autoStart && converter == null && prefill != null) startConvert(prefill, kb[0], look.isChecked());
+        if (autoStart && prefill != null) startConvert(prefill, null, kb[0], look.isChecked());
     }
 
     String convQuery = "";
@@ -2821,10 +2857,19 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         } catch (Exception e) { return null; }
     }
 
-    void startConvert(String text, int kbps, boolean lookup) {
+    void startConvert(String text, String name, int kbps, boolean lookup) {
         stopPreview();
         String url = Converter.findUrl(text);
         if (url == null) { toast("Paste a link first"); return; }
+        if (converter != null) {
+            // busy: wait in line
+            if (url.equals(convLink)) { toast("That one is converting now"); return; }
+            for (String[] w : convLine) if (w[0].equals(url)) { toast("Already in line"); return; }
+            convLine.add(new String[]{url, name == null ? url : name, String.valueOf(kbps), lookup ? "1" : "0"});
+            toast("Added to the line (" + convLine.size() + " waiting)");
+            if (convertUi != null) convertUi.run();
+            return;
+        }
         if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 3);
             toast("Allow it, then tap Convert again");
@@ -2832,7 +2877,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
         final Converter cv = new Converter();
         converter = cv;
-        convLink = url;
+        convLink = name == null ? url : name;
         convResult = null;
         convStatus = "Starting…";
         convPercent = 0;
@@ -2859,9 +2904,17 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 convResult = r;
                 if (convertUi != null) convertUi.run();
                 if (r.error == null) {
-                    toast("Saved \"" + r.title + "\" ✓");
+                    convDone++;
+                    if (convLine.isEmpty()) {
+                        toast(convDone > 1 ? "All done: " + convDone + " songs saved ✓" : "Saved \"" + r.title + "\" ✓");
+                        convDone = 0;
+                    }
                     loadSongs();
                 } else if (convertUi == null) toast(r.error);
+                if (!convLine.isEmpty()) {
+                    String[] next = convLine.remove(0);
+                    handler.postDelayed(() -> startConvert(next[0], next[1], Integer.parseInt(next[2]), next[3].equals("1")), 600);
+                } else if (r.error != null) convDone = 0;
             });
         }, "convert").start();
     }
