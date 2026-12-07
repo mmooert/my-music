@@ -12,6 +12,12 @@ import android.os.Environment;
 import android.provider.MediaStore;
 
 import org.schabi.newpipe.extractor.Image;
+import org.schabi.newpipe.extractor.InfoItem;
+import org.schabi.newpipe.extractor.ServiceList;
+import org.schabi.newpipe.extractor.search.SearchInfo;
+import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory;
+import org.schabi.newpipe.extractor.stream.StreamInfoItem;
+import org.schabi.newpipe.extractor.stream.StreamType;
 import org.schabi.newpipe.extractor.NewPipe;
 import org.schabi.newpipe.extractor.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.DeliveryMethod;
@@ -52,6 +58,42 @@ final class Converter {
 
     static synchronized void init() {
         if (!ready) { NewPipe.init(new NpDownloader()); ready = true; }
+    }
+
+    /** One YouTube search result. */
+    static final class Hit {
+        String title, uploader, url, thumb;
+        long seconds;
+    }
+
+    /** Searches YouTube (videos) or YouTube Music (songs). No account needed. */
+    static List<Hit> search(String query, boolean musicSongs) throws Exception {
+        init();
+        String filter = musicSongs ? YoutubeSearchQueryHandlerFactory.MUSIC_SONGS : YoutubeSearchQueryHandlerFactory.VIDEOS;
+        SearchInfo info = SearchInfo.getInfo(ServiceList.YouTube, ServiceList.YouTube.getSearchQHFactory()
+                .fromQuery(query, java.util.Collections.singletonList(filter), ""));
+        List<Hit> out = new java.util.ArrayList<>();
+        for (InfoItem it : info.getRelatedItems()) {
+            if (!(it instanceof StreamInfoItem)) continue;
+            StreamInfoItem si = (StreamInfoItem) it;
+            StreamType st = si.getStreamType();
+            if (st == StreamType.LIVE_STREAM || st == StreamType.AUDIO_LIVE_STREAM) continue;
+            Hit h = new Hit();
+            h.title = si.getName();
+            h.uploader = tidyUploader(si.getUploaderName());
+            h.url = si.getUrl();
+            h.seconds = si.getDuration();
+            // a small picture is enough for the list
+            Image pick = null;
+            for (Image im : si.getThumbnails()) {
+                if (pick == null) pick = im;
+                else if (im.getHeight() >= 90 && (pick.getHeight() < 90 || im.getHeight() < pick.getHeight())) pick = im;
+            }
+            h.thumb = pick == null ? null : pick.getUrl();
+            out.add(h);
+            if (out.size() >= 20) break;
+        }
+        return out;
     }
 
     static final Pattern URL_IN_TEXT = Pattern.compile("https?://\\S+");

@@ -854,7 +854,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     void showOrganize() {
         planOrganize(true);
         if (orgSongs.isEmpty()) {
-            dialog().setTitle("Auto-organize").setMessage("Everything is already sorted into Music/o. 🎉")
+            dialog().setTitle("Auto-organize").setMessage("Everything is already sorted into Music/o.")
                     .setPositiveButton("OK", null).show();
             return;
         }
@@ -1093,7 +1093,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     interface IntGet { int get(); }
     interface IntSet { void set(int i); }
 
-    LinearLayout choiceRow(String[] names, IntGet cur, IntSet set) {
+    LinearLayout choiceRow(CharSequence[] names, IntGet cur, IntSet set) {
         LinearLayout row = new LinearLayout(this);
         final List<Button> bs = new ArrayList<>();
         for (int i = 0; i < names.length; i++) {
@@ -1152,31 +1152,31 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     void fixSong(Song s) {
-        List<String> items = new ArrayList<>();
+        List<CharSequence> items = new ArrayList<>();
         List<Runnable> acts = new ArrayList<>();
-        items.add("🖼  Choose a cover picture");
+        items.add(icText(R.drawable.ic_image, "Choose a cover picture"));
         acts.add(() -> pick(s, PICK_COVER, "image/*"));
         if (coverFile(s).exists()) {
-            items.add("↺  Go back to the song's own cover");
+            items.add(icText(R.drawable.ic_undo, "Go back to the song's own cover"));
             acts.add(() -> { coverFile(s).delete(); forgetArt(s); refreshList(); refresh(); });
         }
-        items.add("🔎  Find cover & creator online");
+        items.add(icText(R.drawable.ic_search, "Find cover & creator online"));
         acts.add(() -> identify(s));
-        items.add("✎  Change name & creator");
+        items.add(icText(R.drawable.ic_edit, "Change name & creator"));
         acts.add(() -> editSong(s));
-        items.add("📂  It won't play: find the file");
+        items.add(icText(R.drawable.ic_folder, "It won't play: find the file"));
         acts.add(() -> pick(s, PICK_FILE, "audio/*"));
-        items.add("🙈  Hide this song");
+        items.add(icText(R.drawable.ic_hide, "Hide this song"));
         acts.add(() -> hideSong(s));
         dialog().setTitle("Fix \"" + s.title + "\"")
-                .setItems(items.toArray(new String[0]), (d, w) -> acts.get(w).run())
+                .setItems(items.toArray(new CharSequence[0]), (d, w) -> acts.get(w).run())
                 .show();
     }
 
     void fixMissing(Song s) {
         dialog().setTitle("Can't find this song")
                 .setMessage("\"" + s.title + "\" was moved, deleted or can't be opened.")
-                .setItems(new String[]{"🔎  Look for it again", "📂  Find the file myself", "🙈  Hide it", "⏭  Skip to the next song"}, (d, w) -> {
+                .setItems(new CharSequence[]{icText(R.drawable.ic_search, "Look for it again"), icText(R.drawable.ic_folder, "Find the file myself"), icText(R.drawable.ic_hide, "Hide it"), icText(R.drawable.ic_next, "Skip to the next song")}, (d, w) -> {
                     if (w == 0) rereadInfo();
                     else if (w == 1) pick(s, PICK_FILE, "audio/*");
                     else if (w == 2) hideSong(s);
@@ -1203,7 +1203,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         rebuildFolderAlbums();
         refreshList();
         refresh();
-        android.widget.Toast.makeText(this, "Hidden. Undo it in ⚙ → Show hidden songs.", android.widget.Toast.LENGTH_LONG).show();
+        android.widget.Toast.makeText(this, "Hidden. Undo it in Settings → Show hidden songs.", android.widget.Toast.LENGTH_LONG).show();
     }
 
     void onPicked(int req, int res, Intent data) {
@@ -1294,9 +1294,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 String nm;
                 try { nm = android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(tr)).replace("primary:", "Phone › ").replace("/", " › "); }
                 catch (Exception ex) { nm = tr; }
-                TextView tv = label("📁  " + nm, t.ink, 14, false);
+                TextView tv = label(icText(R.drawable.ic_folder, nm), t.ink, 14, false);
                 row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
-                TextView x = label("✕", t.mute, 18, false);
+                TextView x = label(ic(R.drawable.ic_close), t.mute, 18, false);
                 x.setPadding(dp(12), dp(8), dp(4), dp(8));
                 x.setOnClickListener(v -> {
                     trees.remove(tr);
@@ -1322,7 +1322,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(-2, dp(42));
         ap.setMargins(0, dp(6), 0, dp(8));
         box.addView(add, ap);
-        Button auto = pill("🔎 Find covers & creators for all songs", true);
+        Button auto = pill(icText(R.drawable.ic_search, "Find covers & creators for all songs"), true);
         auto.setOnClickListener(v -> { saveHidden(hidden); saveTrees(trees); if (dlg[0] != null) dlg[0].dismiss(); autoFindAll(); });
         LinearLayout.LayoutParams aul = new LinearLayout.LayoutParams(-1, dp(44));
         aul.setMargins(0, 0, 0, dp(8));
@@ -1331,13 +1331,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         keepH.setPadding(0, dp(12), 0, dp(4));
         box.addView(keepH);
         box.addView(label("You have version " + versionName() + ".", t.mute, 13, false));
-        Button upd = pill("⬆ Check for updates", false);
+        Button upd = pill(icText(R.drawable.ic_update, "Check for updates"), false);
         upd.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); checkForUpdate(true); });
         LinearLayout.LayoutParams upl = new LinearLayout.LayoutParams(-1, dp(42));
         upl.setMargins(0, dp(6), 0, dp(6));
         box.addView(upd, upl);
         LinearLayout bRow = new LinearLayout(this);
-        Button bk = pill("💾 Back up", false);
+        Button bk = pill(icText(R.drawable.ic_save, "Back up"), false);
         bk.setOnClickListener(v -> {
             if (dlg[0] != null) dlg[0].dismiss();
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -1346,7 +1346,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             i.putExtra(Intent.EXTRA_TITLE, "MyMusic-backup.json");
             try { startActivityForResult(i, BACKUP_SAVE); } catch (Exception ignored) { }
         });
-        Button rs = pill("📂 Restore", false);
+        Button rs = pill(icText(R.drawable.ic_folder, "Restore"), false);
         rs.setOnClickListener(v -> {
             if (dlg[0] != null) dlg[0].dismiss();
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -1363,7 +1363,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
         Set<String> hs = prefs.getStringSet("hidden_songs", new HashSet<>());
         if (!hs.isEmpty()) {
-            Button unhide = pill("🙈 Show " + hs.size() + " hidden song" + (hs.size() == 1 ? "" : "s") + " again", false);
+            Button unhide = pill(icText(R.drawable.ic_hide, "Show " + hs.size() + " hidden song" + (hs.size() == 1 ? "" : "s") + " again"), false);
             unhide.setOnClickListener(v -> {
                 prefs.edit().remove("hidden_songs").apply();
                 if (dlg[0] != null) dlg[0].dismiss();
@@ -1373,7 +1373,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             up.setMargins(0, 0, 0, dp(8));
             box.addView(unhide, up);
         }
-        Button org = pill("✨ Auto-organize my songs", true);
+        Button org = pill(icText(R.drawable.ic_auto, "Auto-organize my songs"), true);
         org.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); showOrganize(); });
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(-1, dp(44));
         op.setMargins(0, 0, 0, dp(8));
@@ -1385,7 +1385,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         autoC.setChecked(prefs.getBoolean("auto_org", true));
         autoC.setOnCheckedChangeListener((cb, on) -> prefs.edit().putBoolean("auto_org", on).apply());
         box.addView(autoC);
-        Button reread = pill("↻ Read names, creators & covers again", false);
+        Button reread = pill(icText(R.drawable.ic_refresh, "Read names, creators & covers again"), false);
         reread.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); rereadInfo(); });
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, dp(42));
         rp.setMargins(0, 0, 0, dp(8));
@@ -1500,14 +1500,14 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     void updateEmpty() {
         if (countView != null) countView.setText(!loaded ? "Looking for songs…"
-                : all.size() + (all.size() == 1 ? " song" : " songs") + "  ·  " + favs.size() + " ♥  ·  "
+                : all.size() + (all.size() == 1 ? " song" : " songs") + "  ·  " + favs.size() + " favorites  ·  "
                 + (userAlbums.size() + folderAlbums.size() + creatorAlbums.size()) + " albums" + (scanningExtra ? "  ·  looking for more…" : ""));
         if (emptyView == null) return;
         String msg = null;
         if (noPermission) msg = "My Music needs permission to find the songs on your phone.\n\nTap here to allow it.";
         else if (!loaded) msg = null;
         else if (mode == SONGS && all.isEmpty()) msg = "No songs found on this phone yet.\nMP3s you save will show up here automatically.";
-        else if (mode == FAVS && favs.isEmpty()) msg = "No favorites yet.\nTap the ♡ next to any song to add it here.";
+        else if (mode == FAVS && favs.isEmpty()) msg = "No favorites yet.\nTap the heart next to any song to add it here.";
         else if (mode == RECENT && recent.isEmpty()) msg = "Nothing played yet.\nSongs you play will show up here.";
         else if (mode == ALBUM && openAlbum != null && openAlbum.ids.isEmpty()) msg = "This album is empty.\nGo to Songs, long-press a song and choose \"Add to album\".";
         else if ((mode == SONGS || mode == FAVS || mode == ALBUM || mode == RECENT) && shown.isEmpty()) msg = "No songs match your search.";
@@ -1650,12 +1650,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         nowArtist.setText(s == null ? "Tap a song to start"
                 : s.artist + (style != null && GENRE_THEMES.containsKey(style) ? "  ·  " + style : ""));
         boolean playing = isPlaying();
-        playBtn.setText(playing ? "❚❚" : "▶");
+        playBtn.setText(ic(playing ? R.drawable.ic_pause : R.drawable.ic_play));
         record.setSpinning(playing);
         nowHeart.setVisibility(s == null ? View.INVISIBLE : View.VISIBLE);
         if (s != null) {
             boolean f = favs.contains(s.id);
-            nowHeart.setText(f ? "♥" : "♡");
+            nowHeart.setText(ic(f ? R.drawable.n_heart_on : R.drawable.n_heart));
             nowHeart.setTextColor(f ? t.acc : t.mute);
             final long sid = s.id;
             loadArt(s, dp(120), b -> {
@@ -1673,6 +1673,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
         shufBtn.setTextColor(shuffle ? t.acc : t.mute);
         repBtn.setTextColor(repeat ? t.acc : t.mute);
+        repBtn.setText(ic(repeat ? R.drawable.n_repeat_one : R.drawable.n_repeat));
         if (songAdapter != null) songAdapter.notifyDataSetChanged();
         updateEmpty();
         updateSession();
@@ -1849,37 +1850,37 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     void songMenu(Song s) {
-        List<String> items = new ArrayList<>();
+        List<CharSequence> items = new ArrayList<>();
         List<Runnable> acts = new ArrayList<>();
-        items.add(favs.contains(s.id) ? "♥  Remove from favorites" : "♡  Add to favorites");
+        items.add(favs.contains(s.id) ? icText(R.drawable.n_heart_on, "Remove from favorites") : icText(R.drawable.n_heart, "Add to favorites"));
         acts.add(() -> toggleFav(s));
         items.add("＋  Add to album…");
         acts.add(() -> pickAlbum(s));
-        items.add("🔎  Find cover & creator");
+        items.add(icText(R.drawable.ic_search, "Find cover & creator"));
         acts.add(() -> identify(s));
-        items.add("✎  Edit name & creator");
+        items.add(icText(R.drawable.ic_edit, "Edit name & creator"));
         acts.add(() -> editSong(s));
-        items.add("🛠  Fix this song…");
+        items.add(icText(R.drawable.ic_build, "Fix this song…"));
         acts.add(() -> fixSong(s));
         if (!s.artist.equals("Unknown artist")) {
-            items.add("👤  More by " + s.artist);
+            items.add(icText(R.drawable.ic_person, "More by " + s.artist));
             acts.add(() -> {
                 for (Album a : creatorAlbums) if (a.name.equalsIgnoreCase(s.artist.trim())) { openAlbum = a; setMode(ALBUM); return; }
                 setMode(SONGS); if (search != null) search.setText(s.artist);
             });
         }
-        items.add("⤵  Play next");
+        items.add(icText(R.drawable.ic_play_next, "Play next"));
         acts.add(() -> playNext(s));
-        items.add("⤓  Play last");
+        items.add(icText(R.drawable.ic_play_last, "Play last"));
         acts.add(() -> playLast(s));
         if (mode == ALBUM && openAlbum != null && openAlbum.user) {
-            items.add("✕  Remove from this album");
+            items.add(icText(R.drawable.ic_close, "Remove from this album"));
             acts.add(() -> { openAlbum.ids.remove(s.id); saveAlbums(); refreshList(); });
         }
-        items.add("🗑  Delete from phone…");
+        items.add(icText(R.drawable.ic_delete, "Delete from phone…"));
         acts.add(() -> confirmDelete(s));
         dialog().setTitle(s.title)
-                .setItems(items.toArray(new String[0]), (d, w) -> acts.get(w).run())
+                .setItems(items.toArray(new CharSequence[0]), (d, w) -> acts.get(w).run())
                 .show();
     }
 
@@ -1934,7 +1935,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         applyWindowColors();
     }
 
-    TextView npIcon(String text, float size, Runnable act) {
+    TextView npIcon(CharSequence text, float size, Runnable act) {
         TextView v = label(text, t.ink, size, false);
         v.setGravity(Gravity.CENTER);
         v.setOnClickListener(x -> act.run());
@@ -1978,15 +1979,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         // top bar
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(npIcon("⌄", 30, this::closeNowPlaying));
+        top.addView(npIcon(ic(R.drawable.ic_expand), 30, this::closeNowPlaying));
         TextView head = label("Now playing", t.mute, 13, true);
         head.setGravity(Gravity.CENTER);
         top.addView(head, new LinearLayout.LayoutParams(0, -2, 1f));
-        npShuf = npIcon("⤮", 22, () -> { setShuffle(!shuffle); refresh(); });
+        npShuf = npIcon(ic(R.drawable.ic_shuffle), 22, () -> { setShuffle(!shuffle); refresh(); });
         top.addView(npShuf);
-        top.addView(npIcon("🎚", 20, this::openEqualizer));
-        top.addView(npIcon("🎨", 20, this::showPlayerLook));
-        top.addView(npIcon("⋮", 24, () -> { Song s = cur(); if (s != null) songMenu(s); }));
+        top.addView(npIcon(ic(R.drawable.ic_tune), 22, this::openEqualizer));
+        top.addView(npIcon(ic(R.drawable.ic_palette), 22, this::showPlayerLook));
+        top.addView(npIcon(ic(R.drawable.ic_more_vert), 22, () -> { Song s = cur(); if (s != null) songMenu(s); }));
         col.addView(top);
 
         // cover (disk or picture) / lyrics, same space
@@ -2038,7 +2039,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         npArtist.setPadding(0, dp(4), 0, 0);
         texts.addView(npTitle); texts.addView(npArtist);
         tRow.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
-        npHeart = label("♡", t.ink, 30, false);
+        npHeart = label(ic(R.drawable.n_heart), t.ink, 26, false);
         npHeart.setGravity(Gravity.CENTER);
         npHeart.setOnClickListener(v -> toggleFavCurrent());
         tRow.addView(npHeart, new LinearLayout.LayoutParams(dp(52), dp(52)));
@@ -2087,14 +2088,14 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout ctl = new LinearLayout(this);
         ctl.setGravity(Gravity.CENTER);
         ctl.setPadding(0, dp(8), 0, dp(4));
-        npRep = ctlButton("↻", 24, false);
-        Button p = ctlButton("⏮", 26, false);
-        npPlay = ctlButton("▶", 28, true);
+        npRep = ctlButton(ic(R.drawable.n_repeat), 22, false);
+        Button p = ctlButton(ic(R.drawable.ic_prev), 26, false);
+        npPlay = ctlButton(ic(R.drawable.ic_play), 30, true);
         LinearLayout.LayoutParams bigLp = new LinearLayout.LayoutParams(dp(76), dp(76));
         bigLp.setMargins(dp(14), 0, dp(14), 0);
         npPlay.setLayoutParams(bigLp);
-        Button n = ctlButton("⏭", 26, false);
-        Button q = ctlButton("☰", 24, false);
+        Button n = ctlButton(ic(R.drawable.ic_next), 26, false);
+        Button q = ctlButton(ic(R.drawable.ic_queue), 22, false);
         for (Button b : new Button[]{npRep, p, npPlay, n, q}) {
             if (b != npPlay) {
                 b.setTextColor(t.ink);
@@ -2130,17 +2131,17 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         String style = genreThemes() ? styleOf(s) : null;
         npArtist.setText(s.artist + (style != null && GENRE_THEMES.containsKey(style) ? "  ·  " + style : ""));
         boolean f = favs.contains(s.id);
-        npHeart.setText(f ? "♥" : "♡");
+        npHeart.setText(ic(f ? R.drawable.n_heart_on : R.drawable.n_heart));
         npHeart.setTextColor(f ? t.acc : t.ink);
-        npPlay.setText(playing ? "❚❚" : "▶");
-        npRep.setText(repeat ? "🔂" : "↻");
+        npPlay.setText(ic(playing ? R.drawable.ic_pause : R.drawable.ic_play));
+        npRep.setText(ic(repeat ? R.drawable.n_repeat_one : R.drawable.n_repeat));
         npRep.setTextColor(repeat ? t.acc : t.ink);
         npShuf.setTextColor(shuffle ? t.acc : t.mute);
         if (player != null) {
             try { int d = player.getDuration(); npSeek.setMax(Math.max(d, 1)); npDur.setText(fmt(d)); } catch (Exception ignored) { }
         }
         boolean lyr = hasLyrics();
-        npLyricsChip.setText(lyr ? (npLyrics ? "🎤  Hide lyrics" : "🎤  Lyrics") : "🎤  No lyrics  ·  Add");
+        npLyricsChip.setText(icText(R.drawable.ic_mic, lyr ? (npLyrics ? "Hide lyrics" : "Lyrics") : "No lyrics  ·  Add"));
         if (!lyr) npLyrics = false;
         npLyricsText.setText(lyr ? lyricsOf(s) : "");
         npLyricsBox.setVisibility(npLyrics ? View.VISIBLE : View.GONE);
@@ -2250,7 +2251,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     vp.setOnErrorListener((mp, what, extra) -> { toast("Couldn't play that video"); return true; });
                     vp.prepareAsync();
                 } catch (Exception e) {
-                    toast("Couldn't open that video. Choose it again in 🎨.");
+                    toast("Couldn't open that video. Choose it again in Player look.");
                     releaseVideoPlayer();
                 }
             }
@@ -2344,7 +2345,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
         box.addView(section("Cover"));
         final String[] style = {prefs.getString("np_style", "disk")};
-        box.addView(choiceRow(new String[]{"💿 Disk", "🖼 Picture"}, () -> style[0].equals("disk") ? 0 : 1,
+        box.addView(choiceRow(new CharSequence[]{icText(R.drawable.ic_disc, "Disk"), icText(R.drawable.ic_image, "Picture")}, () -> style[0].equals("disk") ? 0 : 1,
                 i -> style[0] = i == 0 ? "disk" : "picture"));
         box.addView(label("Disk spins while the song plays. Picture shows the song's cover.", t.mute, 12, false));
 
@@ -2530,10 +2531,45 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(20), dp(20), dp(12));
         box.setBackground(round(t.card, 24));
-        box.addView(label("⬇  Convert a link", t.ink, 20, true));
-        TextView sub = label("Paste a link from YouTube, YouTube Music, SoundCloud or Bandcamp. It's saved as an MP3 in your music, sorted into its style folder.", t.mute, 13, false);
+        box.addView(label(icText(R.drawable.ic_download, "Convert a link"), t.ink, 20, true));
+        TextView sub = label("Search YouTube or paste a link. The song is saved as an MP3 in your music, sorted into its style folder.", t.mute, 13, false);
         sub.setPadding(0, dp(2), 0, dp(10));
         box.addView(sub);
+
+        // search YouTube
+        LinearLayout sRow = new LinearLayout(this);
+        sRow.setGravity(Gravity.CENTER_VERTICAL);
+        sRow.setPadding(dp(12), 0, dp(4), 0);
+        sRow.setBackground(round(withAlpha(t.ink, 16), 22));
+        TextView sIcon = label(ic(R.drawable.ic_search), t.mute, 18, false);
+        sRow.addView(sIcon);
+        EditText q = new EditText(this);
+        q.setSingleLine(true);
+        q.setHint("Search YouTube…");
+        q.setHintTextColor(t.mute);
+        q.setTextColor(t.ink);
+        q.setBackground(null);
+        q.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        q.setText(convQuery);
+        sRow.addView(q, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        Button sGo = pill(ic(R.drawable.ic_search), true);
+        sRow.addView(sGo);
+        box.addView(sRow, new LinearLayout.LayoutParams(-1, -2));
+        final boolean[] music = {prefs.getBoolean("conv_music", false)};
+        LinearLayout srcRow = choiceRow(new CharSequence[]{"YouTube", "YouTube Music"}, () -> music[0] ? 1 : 0, i -> music[0] = i == 1);
+        srcRow.setPadding(0, dp(8), 0, 0);
+        box.addView(srcRow);
+        TextView sMsg = label("", t.mute, 13, false);
+        sMsg.setPadding(dp(4), dp(8), 0, 0);
+        sMsg.setVisibility(View.GONE);
+        box.addView(sMsg);
+        LinearLayout results = new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        box.addView(results);
+
+        TextView orLink = label("Or paste a link", t.ink, 15, true);
+        orLink.setPadding(0, dp(14), 0, dp(2));
+        box.addView(orLink);
 
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -2546,7 +2582,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         String start = prefill != null ? prefill : converter != null ? convLink : clipboardLink();
         if (start != null) in.setText(Converter.findUrl(start) != null ? Converter.findUrl(start) : start);
         row.addView(in, new LinearLayout.LayoutParams(0, -2, 1f));
-        Button paste = pill("Paste", false);
+        Button paste = pill(icText(R.drawable.ic_paste, "Paste"), false);
         paste.setOnClickListener(v -> { String c = clipboardLink(); if (c != null) in.setText(c); else toast("No link copied"); });
         row.addView(paste);
         box.addView(row);
@@ -2625,6 +2661,38 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             startConvert(in.getText().toString(), kb[0], look.isChecked());
         });
 
+        Runnable doSearch = () -> {
+            String text = q.getText().toString().trim();
+            if (text.isEmpty()) { toast("Type a song to search"); return; }
+            if (Converter.findUrl(text) != null) { in.setText(Converter.findUrl(text)); return; } // they pasted a link here
+            convQuery = text;
+            prefs.edit().putBoolean("conv_music", music[0]).apply();
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(q.getWindowToken(), 0);
+            sMsg.setVisibility(View.VISIBLE);
+            sMsg.setText("Searching…");
+            results.removeAllViews();
+            final boolean m = music[0];
+            pool.execute(() -> {
+                List<Converter.Hit> hits = null;
+                String err = null;
+                try { hits = Converter.search(text, m); } catch (Throwable e) { err = Converter.friendly(e); }
+                final List<Converter.Hit> fh = hits; final String fe = err;
+                handler.post(() -> {
+                    if (fe != null) { sMsg.setText(fe); return; }
+                    if (fh == null || fh.isEmpty()) { sMsg.setText("Nothing found. Try other words."); return; }
+                    sMsg.setVisibility(View.GONE);
+                    for (Converter.Hit h : fh) results.addView(searchRow(h, () -> {
+                        in.setText(h.url);
+                        if (converter != null) { toast("Wait for the song that's converting now"); return; }
+                        prefs.edit().putInt("conv_kbps", kb[0]).putBoolean("conv_lookup", look.isChecked()).apply();
+                        startConvert(h.url, kb[0], look.isChecked());
+                    }, () -> in.setText(h.url)));
+                });
+            });
+        };
+        sGo.setOnClickListener(v -> doSearch.run());
+        q.setOnEditorActionListener((v, actionId, e) -> { doSearch.run(); return true; });
+
         ScrollView sc = new ScrollView(this);
         sc.addView(box);
         dlg[0] = new AlertDialog.Builder(this).setView(sc).create();
@@ -2632,6 +2700,49 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         dlg[0].show();
         if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         if (autoStart && converter == null && prefill != null) startConvert(prefill, kb[0], look.isChecked());
+    }
+
+    String convQuery = "";
+
+    /** One search result: picture, name, channel · length, and a download button. */
+    View searchRow(Converter.Hit h, Runnable convert, Runnable pick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+        FrameLayout pic = new FrameLayout(this);
+        pic.setBackground(grad(t.acc2, t.acc, 10));
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        pic.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        if (h.seconds > 0) {
+            TextView len = label(fmt((int) (h.seconds * 1000)), Color.WHITE, 10, true);
+            len.setPadding(dp(4), dp(1), dp(4), dp(1));
+            len.setBackground(round(withAlpha(Color.BLACK, 170), 4));
+            FrameLayout.LayoutParams ll = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+            ll.setMargins(0, 0, dp(3), dp(3));
+            pic.addView(len, ll);
+        }
+        roundClip(pic, 10);
+        row.addView(pic, new LinearLayout.LayoutParams(dp(104), dp(58)));
+        if (h.thumb != null) pool.execute(() -> { Bitmap b = downloadBitmap(h.thumb, 320); handler.post(() -> { if (b != null) iv.setImageBitmap(b); }); });
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(10), 0, dp(6), 0);
+        TextView ti = label(h.title, t.ink, 14, true);
+        ti.setMaxLines(2);
+        ti.setEllipsize(TextUtils.TruncateAt.END);
+        TextView up = label(h.uploader, t.mute, 12, false);
+        up.setSingleLine(true);
+        up.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(ti);
+        texts.addView(up);
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button dl = pill(ic(R.drawable.ic_download), true);
+        dl.setContentDescription("Convert to MP3");
+        dl.setOnClickListener(v -> convert.run());
+        row.addView(dl);
+        row.setOnClickListener(v -> pick.run());
+        return row;
     }
 
     String clipboardLink() {
@@ -2728,7 +2839,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 if (url == null || nv < 0) { if (manual) toast("Couldn't check right now. Is the internet on?"); return; }
                 if (nv <= versionCode()) { if (manual) toast("You have the newest version (" + versionName() + ") ✓"); return; }
                 if (!manual && prefs.getLong("upd_skip", -1) == nv) return;
-                dialog().setTitle("New version" + (nn == null ? "" : " " + nn) + " 🎉")
+                dialog().setTitle("New version" + (nn == null ? "" : " " + nn))
                         .setMessage("A newer My Music is ready. It installs over this one, so your songs, favorites and albums stay.")
                         .setPositiveButton("Update", (d, w) -> downloadUpdate(url))
                         .setNeutralButton("Skip this one", (d, w) -> prefs.edit().putLong("upd_skip", nv).apply())
@@ -3061,7 +3172,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             row.setPadding(dp(6), dp(6), dp(6), dp(6));
             row.setBackground(round(i == 0 && m.sure ? withAlpha(t.acc, 36) : Color.TRANSPARENT, 14));
             FrameLayout art = new FrameLayout(this);
-            TextView ph = label("♪", Color.WHITE, 20, true);
+            TextView ph = label(ic(R.drawable.ic_music), Color.WHITE, 20, true);
             ph.setGravity(Gravity.CENTER);
             ph.setBackground(grad(t.acc2, t.acc, 0));
             art.addView(ph, new FrameLayout.LayoutParams(-1, -1));
@@ -3079,7 +3190,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             TextView ar = label(m.artist + (m.album == null || m.album.isEmpty() ? "" : "  ·  " + m.album), t.mute, 13, false);
             ar.setSingleLine(true); ar.setEllipsize(TextUtils.TruncateAt.END);
             texts.addView(ti); texts.addView(ar);
-            if (i == 0 && m.sure) texts.addView(label("✓ Best match", t.acc, 12, true));
+            if (i == 0 && m.sure) texts.addView(label(icText(R.drawable.ic_check, "Best match"), t.acc, 12, true));
             row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
             row.setOnClickListener(v -> {
                 if (dlg[0] != null) dlg[0].dismiss();
@@ -3092,7 +3203,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1f));
         LinearLayout btns = new LinearLayout(this);
         btns.setPadding(0, dp(10), 0, 0);
-        Button other = pill("✎ Other words", false);
+        Button other = pill(icText(R.drawable.ic_edit, "Other words"), false);
         other.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); askSearchWords(s, q); });
         Button cancel = pill("Cancel", false);
         cancel.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); });
@@ -3184,7 +3295,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             final int checked = need.size();
             handler.post(() -> {
                 try { wait.dismiss(); } catch (Exception ignored) { }
-                if (checked == 0 && !autoStop) { dialog().setMessage("Every song already has a cover and a creator. 🎉").setPositiveButton("OK", null).show(); return; }
+                if (checked == 0 && !autoStop) { dialog().setMessage("Every song already has a cover and a creator.").setPositiveButton("OK", null).show(); return; }
                 showAutoResults(todo, picks, checked);
             });
         });
@@ -3362,9 +3473,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 texts.addView(ti); texts.addView(ar);
                 texts.setOnClickListener(v -> { qi = idx; prepare(true); fill[0].run(); });
                 row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
-                TextView up = arrow("↑", idx > qi + 1, () -> { Collections.swap(queue, idx, idx - 1); fill[0].run(); });
-                TextView down = arrow("↓", idx < queue.size() - 1, () -> { Collections.swap(queue, idx, idx + 1); fill[0].run(); });
-                TextView x = arrow("✕", true, () -> { queue.remove(idx); fill[0].run(); });
+                TextView up = arrow(ic(R.drawable.ic_up), idx > qi + 1, () -> { Collections.swap(queue, idx, idx - 1); fill[0].run(); });
+                TextView down = arrow(ic(R.drawable.ic_down), idx < queue.size() - 1, () -> { Collections.swap(queue, idx, idx + 1); fill[0].run(); });
+                TextView x = arrow(ic(R.drawable.ic_close), true, () -> { queue.remove(idx); fill[0].run(); });
                 row.addView(up); row.addView(down); row.addView(x);
                 list.addView(row, new LinearLayout.LayoutParams(-1, -2));
             }
@@ -3397,7 +3508,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
     }
 
-    TextView arrow(String text, boolean enabled, Runnable act) {
+    TextView arrow(CharSequence text, boolean enabled, Runnable act) {
         TextView v = label(text, enabled ? t.ink : withAlpha(t.mute, 70), 18, true);
         v.setGravity(Gravity.CENTER);
         v.setFocusable(false);
@@ -3427,7 +3538,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             boolean ok = false;
             try { ok = android.provider.DocumentsContract.deleteDocument(getContentResolver(), s.uri); } catch (Exception ignored) { }
             if (ok) finishDelete(true);
-            else toast("Couldn't delete it. Remove and add its folder again in ⚙, then try again.");
+            else toast("Couldn't delete it. Remove and add its folder again in Settings, then try again.");
             return;
         }
         Uri u = mediaUri(s);
@@ -3658,7 +3769,47 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     // ---------- small view helpers ----------
-    TextView label(String text, int color, float size, boolean bold) {
+    // ---------- icons: drawn shapes that take the text colour (so they follow the theme) ----------
+    static final class IconSpan extends android.text.style.ReplacementSpan {
+        final android.graphics.drawable.Drawable d;
+        final float scale;
+        IconSpan(android.graphics.drawable.Drawable d, float scale) { this.d = d; this.scale = scale; }
+        @Override public int getSize(Paint p, CharSequence text, int start, int end, Paint.FontMetricsInt fm) {
+            int size = Math.round(p.getTextSize() * scale);
+            if (fm != null) {
+                Paint.FontMetricsInt pf = p.getFontMetricsInt();
+                int textH = pf.descent - pf.ascent, extra = Math.max(0, (size - textH) / 2 + 1);
+                fm.ascent = pf.ascent - extra; fm.descent = pf.descent + extra;
+                fm.top = fm.ascent; fm.bottom = fm.descent;
+            }
+            return size;
+        }
+        @Override public void draw(Canvas c, CharSequence text, int start, int end, float x, int top, int y, int bottom, Paint p) {
+            int size = Math.round(p.getTextSize() * scale);
+            Paint.FontMetricsInt pf = p.getFontMetricsInt();
+            float cy = y + (pf.descent + pf.ascent) / 2f;
+            d.setBounds(0, 0, size, size);
+            d.setTint(p.getColor());
+            c.save();
+            c.translate(x, cy - size / 2f);
+            d.draw(c);
+            c.restore();
+        }
+    }
+
+    /** Just an icon (for buttons). */
+    CharSequence ic(int res) { return icon(res, 1.15f); }
+
+    CharSequence icon(int res, float scale) {
+        android.text.SpannableString sp = new android.text.SpannableString(" ");
+        sp.setSpan(new IconSpan(getDrawable(res).mutate(), scale), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return sp;
+    }
+
+    /** An icon followed by words (menus, buttons). */
+    CharSequence icText(int res, String text) { return TextUtils.concat(icon(res, 1.25f), "   ", text); }
+
+    TextView label(CharSequence text, int color, float size, boolean bold) {
         TextView v = new TextView(this);
         v.setText(text);
         v.setTextColor(color);
@@ -3667,7 +3818,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         return v;
     }
 
-    Button pill(String text, boolean filled) {
+    Button pill(CharSequence text, boolean filled) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
@@ -3742,18 +3893,18 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         appTitle.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(appTitle);
         top.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
-        Button layoutBtn = pill(grid ? "☰" : "▦", false);
+        Button layoutBtn = pill(ic(grid ? R.drawable.ic_list : R.drawable.ic_grid), false);
         layoutBtn.setContentDescription(grid ? "List view" : "Grid view");
-        Button themeBtn = pill("◐", false);
+        Button themeBtn = pill(ic(R.drawable.ic_palette), false);
         themeBtn.setContentDescription("Theme");
         themeBtn.setTextColor(t.acc);
-        Button recentBtn = pill("◷", false);
+        Button recentBtn = pill(ic(R.drawable.ic_history), false);
         recentBtn.setContentDescription("Recently played");
         recentBtn.setOnClickListener(v -> setMode(RECENT));
-        Button sortBtn = pill("⇅", false);
+        Button sortBtn = pill(ic(R.drawable.ic_sort), false);
         sortBtn.setContentDescription("Sort songs");
         sortBtn.setOnClickListener(v -> chooseSort());
-        Button findBtn = pill("⚙", false);
+        Button findBtn = pill(ic(R.drawable.ic_settings), false);
         findBtn.setContentDescription("Find music");
         findBtn.setOnClickListener(v -> showFindMusic());
         top.addView(sortBtn);
@@ -3863,12 +4014,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         View.OnClickListener openNp = v -> { if (cur() != null) openNowPlaying(true); };
         nowTexts.setOnClickListener(openNp);
         record.setOnClickListener(openNp);
-        TextView queueBtn = label("☰", t.mute, 22, false);
+        TextView queueBtn = label(ic(R.drawable.ic_queue), t.mute, 22, false);
         queueBtn.setGravity(Gravity.CENTER);
         queueBtn.setContentDescription("Up next");
         queueBtn.setOnClickListener(v -> showQueue());
         nowRow.addView(queueBtn, new LinearLayout.LayoutParams(dp(40), dp(44)));
-        nowHeart = label("♡", t.mute, 24, false);
+        nowHeart = label(ic(R.drawable.n_heart), t.mute, 22, false);
         nowHeart.setGravity(Gravity.CENTER);
         nowHeart.setOnClickListener(v -> { Song s = cur(); if (s != null) toggleFav(s); });
         nowRow.addView(nowHeart, new LinearLayout.LayoutParams(dp(44), dp(44)));
@@ -3895,11 +4046,11 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         timeCur = label("0:00", t.mute, 11, false);
         timeDur = label("0:00", t.mute, 11, false);
         timeDur.setGravity(Gravity.END);
-        shufBtn = ctlButton("⤮", 20, false);
-        Button prevBtn = ctlButton("⏮", 22, false);
-        playBtn = ctlButton("▶", 22, true);
-        Button nextBtn = ctlButton("⏭", 22, false);
-        repBtn = ctlButton("↻", 22, false);
+        shufBtn = ctlButton(ic(R.drawable.ic_shuffle), 19, false);
+        Button prevBtn = ctlButton(ic(R.drawable.ic_prev), 22, false);
+        playBtn = ctlButton(ic(R.drawable.ic_play), 24, true);
+        Button nextBtn = ctlButton(ic(R.drawable.ic_next), 22, false);
+        repBtn = ctlButton(ic(R.drawable.n_repeat), 19, false);
         ctl.addView(timeCur, new LinearLayout.LayoutParams(0, -2, 1f));
         ctl.addView(shufBtn); ctl.addView(prevBtn); ctl.addView(playBtn); ctl.addView(nextBtn); ctl.addView(repBtn);
         ctl.addView(timeDur, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -3916,14 +4067,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     View buildNav() {
         nav = new LinearLayout(this);
         nav.setBackgroundColor(t.card);
-        String[][] tabs = {{"♪", "Songs"}, {"▦", "Albums"}, {"♥", "Favorites"}, {"✦", "Games"}, {"⬇", "Convert"}};
+        String[] tabs = {"Songs", "Albums", "Favorites", "Games", "Convert"};
+        int[] tabIcons = {R.drawable.ic_music, R.drawable.ic_library, R.drawable.n_heart_on, R.drawable.ic_games, R.drawable.ic_download};
         for (int i = 0; i < tabs.length; i++) {
             final int m = i;
             LinearLayout tab = new LinearLayout(this);
             tab.setOrientation(LinearLayout.VERTICAL);
             tab.setGravity(Gravity.CENTER);
-            tab.addView(label(tabs[i][0], t.mute, 18, false));
-            tab.addView(label(tabs[i][1], t.mute, 11, false));
+            tab.addView(label(ic(tabIcons[i]), t.mute, 20, false));
+            tab.addView(label(tabs[i], t.mute, 11, false));
             for (int k = 0; k < 2; k++) ((TextView) tab.getChildAt(k)).setGravity(Gravity.CENTER);
             if (m == 4) tab.setOnClickListener(v -> showConvert(null, false));
             else tab.setOnClickListener(v -> setMode(m));
@@ -4023,7 +4175,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         texts.addView(label(count + (count == 1 ? " song" : " songs")
                 + (mode == ALBUM && openAlbum != null && !openAlbum.user ? (openAlbum.creator ? "  ·  creator" : "  ·  folder") : ""), t.mute, 12, false));
         bar.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
-        Button shuf = pill("⤮", false);
+        Button shuf = pill(ic(R.drawable.ic_shuffle), false);
         shuf.setOnClickListener(v -> {
             List<Song> l = barList();
             if (l.isEmpty()) return;
@@ -4031,13 +4183,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             prefs.edit().putBoolean("shuffle", true).apply();
             playList(l, random.nextInt(l.size()));
         });
-        Button play = pill("▶ Play", true);
+        Button play = pill(icText(R.drawable.ic_play, "Play"), true);
         play.setOnClickListener(v -> {
             List<Song> l = barList();
             if (!l.isEmpty()) playList(l, 0);
         });
         if (canReorder()) {
-            Button move = pill(reorder ? "✓" : "⇅", reorder);
+            Button move = pill(ic(reorder ? R.drawable.ic_check : R.drawable.ic_swap), reorder);
             move.setContentDescription(reorder ? "Done moving" : "Move songs around");
             move.setOnClickListener(v -> {
                 reorder = !reorder;
@@ -4050,7 +4202,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         bar.addView(shuf);
         bar.addView(play);
         if (mode == ALBUM && openAlbum != null && openAlbum.user) {
-            Button more = pill("⋯", false);
+            Button more = pill(ic(R.drawable.ic_more_horiz), false);
             more.setOnClickListener(v -> renameOrDelete(openAlbum));
             bar.addView(more);
         }
@@ -4079,7 +4231,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         refreshList();
     }
 
-    Button ctlButton(String text, int size, boolean big) {
+    Button ctlButton(CharSequence text, int size, boolean big) {
         Button b = new Button(this);
         b.setText(text);
         b.setTextSize(size);
@@ -4115,7 +4267,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(sub);
 
         final AlertDialog[] dlg = new AlertDialog[1];
-        Button custom = pill("✎ Customize more…", true);
+        Button custom = pill(icText(R.drawable.ic_edit, "Customize more…"), true);
         custom.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); showCustomize(); });
         LinearLayout.LayoutParams cpl = new LinearLayout.LayoutParams(-1, dp(44));
         cpl.setMargins(0, 0, 0, dp(10));
@@ -4125,7 +4277,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         gRow.setGravity(Gravity.CENTER_VERTICAL);
         gRow.setPadding(dp(10), dp(10), dp(10), dp(10));
         gRow.setBackground(round(genreOn ? withAlpha(t.acc, 40) : withAlpha(t.ink, 12), 16));
-        TextView gIcon = label("🎵", t.ink, 22, false);
+        TextView gIcon = label(ic(R.drawable.ic_music), t.ink, 22, false);
         gIcon.setGravity(Gravity.CENTER);
         gRow.addView(gIcon, new LinearLayout.LayoutParams(dp(44), dp(44)));
         LinearLayout gTexts = new LinearLayout(this);
@@ -4134,7 +4286,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         gTexts.addView(label("Match the song's genre", t.ink, 16, genreOn));
         gTexts.addView(label("Colours change with each song: Metal, Rock, Pop…", t.mute, 12, false));
         gRow.addView(gTexts, new LinearLayout.LayoutParams(0, -2, 1f));
-        gRow.addView(label(genreOn ? "✓" : "", t.acc, 18, true));
+        gRow.addView(label(genreOn ? ic(R.drawable.ic_check) : "", t.acc, 18, true));
         gRow.setOnClickListener(v -> {
             prefs.edit().putBoolean("genre_theme", !genreOn).apply();
             t = songTheme();
@@ -4165,7 +4317,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             TextView name = label(th.name, t.ink, 16, i == curIdx);
             name.setPadding(dp(14), 0, 0, 0);
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
-            if (i == curIdx) row.addView(label("✓", t.acc, 18, true));
+            if (i == curIdx) row.addView(label(ic(R.drawable.ic_check), t.acc, 18, true));
             row.setOnClickListener(v -> {
                 prefs.edit().putInt("theme", idx).putBoolean("genre_theme", false).apply();
                 t = makeTheme();
@@ -4211,7 +4363,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
 
         TextView heart() {
-            TextView h = label("♡", t.mute, 22, false);
+            TextView h = label(ic(R.drawable.n_heart), t.mute, 20, false);
             h.setGravity(Gravity.CENTER);
             h.setFocusable(false);
             return h;
@@ -4238,8 +4390,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
                 TextView h = heart();
                 row.addView(h, new LinearLayout.LayoutParams(dp(44), dp(44)));
-                TextView up = label("↑", t.ink, 20, true);
-                TextView down = label("↓", t.ink, 20, true);
+                TextView up = label(ic(R.drawable.ic_up), t.ink, 20, true);
+                TextView down = label(ic(R.drawable.ic_down), t.ink, 20, true);
                 for (TextView a : new TextView[]{up, down}) {
                     a.setGravity(Gravity.CENTER);
                     a.setFocusable(false);
@@ -4307,11 +4459,11 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             badge.setBackground(grad(tileTop(s.id), tileBottom(s.id), 0));
             badge.setText(initial(s.title));
             showArt(s, iv, px);
-            title.setText((isCur && isPlaying() ? "♪ " : "") + s.title);
+            title.setText(isCur && isPlaying() ? TextUtils.concat(icon(R.drawable.ic_music, 1.0f), " ", s.title) : s.title);
             title.setTextColor(isCur ? t.acc : t.ink);
             artist.setText(s.artist);
             boolean f = favs.contains(s.id);
-            h.setText(f ? "♥" : "♡");
+            h.setText(ic(f ? R.drawable.n_heart_on : R.drawable.n_heart));
             h.setTextColor(f ? t.acc : t.mute);
             h.setOnClickListener(v -> toggleFav(s));
         }
@@ -4392,16 +4544,16 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         sub.setPadding(0, 0, 0, dp(10));
         box.addView(sub);
         String[][] games = {
-                {"♪", "Guess the Song", "Hear a short clip of one of your songs and pick the right title.", "guess"},
-                {"〰", "Snake", "Swipe to steer, eat the dots and don't hit yourself.", "snake"},
-                {"▣", "Memory Match", "Flip the cards and find all the pairs in as few moves as you can.", "memory"},
+                {"music", "Guess the Song", "Hear a short clip of one of your songs and pick the right title.", "guess"},
+                {"games", "Snake", "Swipe to steer, eat the dots and don't hit yourself.", "snake"},
+                {"grid", "Memory Match", "Flip the cards and find all the pairs in as few moves as you can.", "memory"},
         };
         for (String[] g : games) {
             LinearLayout card = new LinearLayout(this);
             card.setGravity(Gravity.CENTER_VERTICAL);
             card.setPadding(dp(14), dp(14), dp(14), dp(14));
             card.setBackground(round(t.card, 20));
-            TextView icon = label(g[0], Color.WHITE, 26, true);
+            TextView icon = label(ic(g[0].equals("music") ? R.drawable.ic_music : g[0].equals("grid") ? R.drawable.ic_grid : R.drawable.ic_games), Color.WHITE, 26, true);
             icon.setGravity(Gravity.CENTER);
             icon.setBackground(grad(t.acc2, t.acc, 16));
             card.addView(icon, new LinearLayout.LayoutParams(dp(56), dp(56)));
