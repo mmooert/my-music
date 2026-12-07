@@ -273,7 +273,17 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     String pendingAction;
 
+    String pendingShare;
+
     void handleIntent(Intent i) {
+        if (i != null && Intent.ACTION_SEND.equals(i.getAction())) {
+            String text = i.getStringExtra(Intent.EXTRA_TEXT);
+            setIntent(new Intent(this, MainActivity.class));
+            if (Converter.findUrl(text) == null) { toast("No link found in what you shared"); return; }
+            if (!loaded) { pendingShare = text; return; }
+            showConvert(text, true);
+            return;
+        }
         if (i == null || i.getAction() == null || !i.getAction().startsWith("mymusic.")) return;
         String a = i.getAction().substring(8);
         setIntent(new Intent(this, MainActivity.class));
@@ -509,6 +519,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         refreshList();
         refresh();
         if (pendingAction != null) { String pa = pendingAction; pendingAction = null; runAction(pa); }
+        if (pendingShare != null) { String ps = pendingShare; pendingShare = null; showConvert(ps, true); }
         scanExtraFolders();
         handler.postDelayed(this::checkNewSongs, 1200);
     }
@@ -2504,6 +2515,178 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
 
 
+
+    // ---------- Convert: link → MP3 ----------
+    Converter converter;            // the one running now (one at a time)
+    Runnable convertUi;             // redraws the open Convert window
+    String convStatus = "";
+    int convPercent = 0;
+    Converter.Result convResult;
+    String convLink = "";
+
+    void showConvert(String prefill, boolean autoStart) {
+        final AlertDialog[] dlg = new AlertDialog[1];
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(20), dp(20), dp(12));
+        box.setBackground(round(t.card, 24));
+        box.addView(label("⬇  Convert a link", t.ink, 20, true));
+        TextView sub = label("Paste a link from YouTube, YouTube Music, SoundCloud or Bandcamp. It's saved as an MP3 in your music, sorted into its style folder.", t.mute, 13, false);
+        sub.setPadding(0, dp(2), 0, dp(10));
+        box.addView(sub);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        EditText in = new EditText(this);
+        in.setSingleLine(true);
+        in.setHint("https://youtu.be/…");
+        in.setHintTextColor(t.mute);
+        in.setTextColor(t.ink);
+        in.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        String start = prefill != null ? prefill : converter != null ? convLink : clipboardLink();
+        if (start != null) in.setText(Converter.findUrl(start) != null ? Converter.findUrl(start) : start);
+        row.addView(in, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button paste = pill("Paste", false);
+        paste.setOnClickListener(v -> { String c = clipboardLink(); if (c != null) in.setText(c); else toast("No link copied"); });
+        row.addView(paste);
+        box.addView(row);
+
+        box.addView(section("Quality"));
+        final int[] kb = {prefs.getInt("conv_kbps", 192)};
+        final int[] kbs = {128, 192, 320};
+        box.addView(choiceRow(new String[]{"128 kbps", "192 kbps", "320 kbps"}, () -> kb[0] == 128 ? 0 : kb[0] == 320 ? 2 : 1,
+                i -> kb[0] = kbs[i]));
+        android.widget.CheckBox look = new android.widget.CheckBox(this);
+        look.setText("Find the proper name & cover online");
+        look.setTextColor(t.ink);
+        look.setButtonTintList(android.content.res.ColorStateList.valueOf(t.acc));
+        look.setChecked(prefs.getBoolean("conv_lookup", true));
+        box.addView(look);
+
+        // progress card
+        LinearLayout card = new LinearLayout(this);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(10), dp(10), dp(10), dp(10));
+        card.setBackground(round(withAlpha(t.ink, 14), 16));
+        ImageView art = new ImageView(this);
+        art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        art.setBackground(grad(t.acc2, t.acc, 10));
+        roundClip(art, 10);
+        card.addView(art, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        LinearLayout ct = new LinearLayout(this);
+        ct.setOrientation(LinearLayout.VERTICAL);
+        ct.setPadding(dp(12), 0, 0, 0);
+        TextView name = label("", t.ink, 15, true);
+        name.setSingleLine(true); name.setEllipsize(TextUtils.TruncateAt.END);
+        TextView status = label("", t.mute, 13, false);
+        android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(t.acc));
+        ct.addView(name); ct.addView(status); ct.addView(bar, new LinearLayout.LayoutParams(-1, dp(10)));
+        card.addView(ct, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
+        cardLp.setMargins(0, dp(12), 0, 0);
+        box.addView(card, cardLp);
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setPadding(0, dp(14), 0, 0);
+        Button close = pill("Close", false);
+        Button go = pill("Convert", true);
+        btns.addView(close, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        gl.setMargins(dp(8), 0, 0, 0);
+        btns.addView(go, gl);
+        box.addView(btns);
+        box.addView(label("Only for your own listening. Songs you convert stay on your phone.", t.mute, 11, false));
+
+        convertUi = () -> {
+            boolean busy = converter != null;
+            Converter.Result r = convResult;
+            card.setVisibility(busy || r != null ? View.VISIBLE : View.GONE);
+            go.setText(busy ? "Stop" : r != null && r.error == null ? "Convert another" : "Convert");
+            bar.setProgress(convPercent);
+            bar.setVisibility(busy ? View.VISIBLE : View.GONE);
+            if (busy) { name.setText(convLink); status.setText(convStatus); }
+            else if (r != null) {
+                name.setText(r.error == null ? r.title : "Couldn't convert");
+                status.setText(r.error == null ? "✓ Saved  ·  " + r.artist + (r.style == null ? "" : "  ·  " + r.style) : r.error);
+                status.setTextColor(r.error == null ? t.acc : Color.parseColor("#FF6B6B"));
+            }
+            if (r != null && r.cover != null) art.setImageBitmap(r.cover); else if (!busy) art.setImageDrawable(null);
+        };
+        convertUi.run();
+
+        close.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); });
+        go.setOnClickListener(v -> {
+            if (converter != null) { converter.cancelled = true; return; }
+            if (convResult != null && convResult.error == null && Converter.findUrl(in.getText().toString()) != null
+                    && in.getText().toString().equals(convLink)) { in.setText(""); convResult = null; convertUi.run(); return; }
+            prefs.edit().putInt("conv_kbps", kb[0]).putBoolean("conv_lookup", look.isChecked()).apply();
+            startConvert(in.getText().toString(), kb[0], look.isChecked());
+        });
+
+        ScrollView sc = new ScrollView(this);
+        sc.addView(box);
+        dlg[0] = new AlertDialog.Builder(this).setView(sc).create();
+        dlg[0].setOnDismissListener(d -> convertUi = null);
+        dlg[0].show();
+        if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        if (autoStart && converter == null && prefill != null) startConvert(prefill, kb[0], look.isChecked());
+    }
+
+    String clipboardLink() {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip().getItemCount() == 0) return null;
+            CharSequence c = cm.getPrimaryClip().getItemAt(0).getText();
+            return c == null ? null : Converter.findUrl(c.toString());
+        } catch (Exception e) { return null; }
+    }
+
+    void startConvert(String text, int kbps, boolean lookup) {
+        String url = Converter.findUrl(text);
+        if (url == null) { toast("Paste a link first"); return; }
+        if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 3);
+            toast("Allow it, then tap Convert again");
+            return;
+        }
+        final Converter cv = new Converter();
+        converter = cv;
+        convLink = url;
+        convResult = null;
+        convStatus = "Starting…";
+        convPercent = 0;
+        if (convertUi != null) convertUi.run();
+        final Map<String, Map<String, Integer>> known = new HashMap<>(knownStyles());
+        new Thread(() -> {
+            Converter.Result r = cv.run(getApplicationContext(), url, kbps, lookup, new Converter.Listener() {
+                long last = 0;
+                @Override public void step(String text, int percent) {
+                    long now = System.currentTimeMillis();
+                    if (now - last < 150 && percent < 100) return;
+                    last = now;
+                    handler.post(() -> { convStatus = text; convPercent = percent; if (convertUi != null) convertUi.run(); });
+                }
+                @Override public String styleFor(String title, String artist, String genre, String fileName) {
+                    Song s = new Song();
+                    s.title = title; s.artist = artist; s.genre = genre; s.name = fileName;
+                    String st = guessStyle(s, known);
+                    return st == null ? "Not sure" : st;
+                }
+            });
+            handler.post(() -> {
+                converter = null;
+                convResult = r;
+                if (convertUi != null) convertUi.run();
+                if (r.error == null) {
+                    toast("Saved \"" + r.title + "\" ✓");
+                    loadSongs();
+                } else if (convertUi == null) toast(r.error);
+            });
+        }, "convert").start();
+    }
+
     // ---------- updates: download the newest version and install it over this one ----------
     static final String RELEASE_API = "https://api.github.com/repos/mmooert/my-music/releases/tags/latest";
     long updateDownload = -1;
@@ -3733,7 +3916,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     View buildNav() {
         nav = new LinearLayout(this);
         nav.setBackgroundColor(t.card);
-        String[][] tabs = {{"♪", "Songs"}, {"▦", "Albums"}, {"♥", "Favorites"}, {"✦", "Games"}};
+        String[][] tabs = {{"♪", "Songs"}, {"▦", "Albums"}, {"♥", "Favorites"}, {"✦", "Games"}, {"⬇", "Convert"}};
         for (int i = 0; i < tabs.length; i++) {
             final int m = i;
             LinearLayout tab = new LinearLayout(this);
@@ -3742,7 +3925,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             tab.addView(label(tabs[i][0], t.mute, 18, false));
             tab.addView(label(tabs[i][1], t.mute, 11, false));
             for (int k = 0; k < 2; k++) ((TextView) tab.getChildAt(k)).setGravity(Gravity.CENTER);
-            tab.setOnClickListener(v -> setMode(m));
+            if (m == 4) tab.setOnClickListener(v -> showConvert(null, false));
+            else tab.setOnClickListener(v -> setMode(m));
             nav.addView(tab, new LinearLayout.LayoutParams(0, -1, 1f));
         }
         return nav;

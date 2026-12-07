@@ -6,8 +6,12 @@ android {
         applicationId "com.mymusic.app"
         minSdk 26
         targetSdk 34
-        versionCode 13
-        versionName "2.11"
+        versionCode 14
+        versionName "2.12"
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
+    }
+    externalNativeBuild {
+        cmake { path "src/main/cpp/CMakeLists.txt" }
     }
     // One fixed key, so every new version installs as an update over the old one
     signingConfigs {
@@ -24,7 +28,14 @@ android {
         }
     }
     compileOptions {
+        coreLibraryDesugaringEnabled true // needed by the link reader on older Android
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // reads YouTube / SoundCloud / Bandcamp links (GPL-3.0, same as NewPipe)
+    implementation 'com.github.teamnewpipe:NewPipeExtractor:v0.27.1'
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
 }
