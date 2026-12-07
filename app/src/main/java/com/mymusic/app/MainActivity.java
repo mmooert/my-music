@@ -509,6 +509,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             }
         } catch (Exception ignored) { }
         loaded = true;
+        decideSongRoot();
         rebuildFolderAlbums();
 
         if (player == null) {
@@ -520,6 +521,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         refresh();
         if (pendingAction != null) { String pa = pendingAction; pendingAction = null; runAction(pa); }
         if (pendingShare != null) { String ps = pendingShare; pendingShare = null; showConvert(ps, true); }
+        autoBackup();
         scanExtraFolders();
         handler.postDelayed(this::checkNewSongs, 1200);
     }
@@ -752,7 +754,20 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             PICK_NP_PIC = 4248, PICK_NP_VIDEO = 4249, BACKUP_SAVE = 4251, BACKUP_OPEN = 4252;
 
     // ---------- auto organizer ----------
-    static final String ORG_ROOT = "Music/o/";
+    /** Where sorted songs live: Music/Songs on a new install; people who already use Music/o keep it. */
+    static volatile String ORG_ROOT = "Music/Songs/";
+
+    String songRootName() { return ORG_ROOT.substring(0, ORG_ROOT.length() - 1); }
+
+    /** Decided once, after the first song scan, and never changed after that. */
+    void decideSongRoot() {
+        String saved = prefs.getString("song_root", null);
+        if (saved != null) { ORG_ROOT = saved; return; }
+        String root = "Music/Songs/";
+        for (Song s : all) if (s.path != null && s.path.replace('\\', '/').contains("/Music/o/")) { root = "Music/o/"; break; }
+        ORG_ROOT = root;
+        prefs.edit().putString("song_root", root).apply();
+    }
     static final String[] STYLES = {"Anime, Games & Soundtracks", "Dreamy & Shoegaze", "Espanol", "Goth & Darkwave",
             "Indie & Alternative", "International & Classics", "Metal", "Pop & Dance", "Rap & Hip-Hop", "Rock",
             "Slowed, Hardstyle & Edits", "Soul, Funk & Chill", "Not sure"};
@@ -854,7 +869,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     void showOrganize() {
         planOrganize(true);
         if (orgSongs.isEmpty()) {
-            dialog().setTitle("Auto-organize").setMessage("Everything is already sorted into Music/o.")
+            dialog().setTitle("Auto-organize").setMessage("Everything is already sorted into " + songRootName() + ".")
                     .setPositiveButton("OK", null).show();
             return;
         }
@@ -868,7 +883,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         StringBuilder head = new StringBuilder();
         for (Map.Entry<String, Integer> e : counts.entrySet()) head.append(e.getKey()).append(": ").append(e.getValue()).append('\n');
         dialog().setTitle("Sort " + orgSongs.size() + " song" + (orgSongs.size() == 1 ? "" : "s") + "?")
-                .setMessage(head + "\n" + list + "\nThey get moved into Music/o, in the folder for their style. Android will ask you to allow it.")
+                .setMessage(head + "\n" + list + "\nThey get moved into " + songRootName() + ", in the folder for their style. Android will ask you to allow it.")
                 .setPositiveButton("Sort them", (d, w) -> startOrganize())
                 .setNegativeButton("Not now", null).show();
     }
@@ -1337,29 +1352,23 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         upl.setMargins(0, dp(6), 0, dp(6));
         box.addView(upd, upl);
         LinearLayout bRow = new LinearLayout(this);
-        Button bk = pill(icText(R.drawable.ic_save, "Back up"), false);
+        Button bk = pill(icText(R.drawable.ic_save, "Back up now"), false);
         bk.setOnClickListener(v -> {
             if (dlg[0] != null) dlg[0].dismiss();
-            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("application/json");
-            i.putExtra(Intent.EXTRA_TITLE, "MyMusic-backup.json");
-            try { startActivityForResult(i, BACKUP_SAVE); } catch (Exception ignored) { }
+            if (backupTree() == null) askBackupFolder(true); else backupNow(false);
         });
         Button rs = pill(icText(R.drawable.ic_folder, "Restore"), false);
-        rs.setOnClickListener(v -> {
-            if (dlg[0] != null) dlg[0].dismiss();
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("*/*");
-            try { startActivityForResult(i, BACKUP_OPEN); } catch (Exception ignored) { }
-        });
+        rs.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); askRestore(); });
         bRow.addView(bk, new LinearLayout.LayoutParams(0, dp(42), 1f));
         LinearLayout.LayoutParams rsl = new LinearLayout.LayoutParams(0, dp(42), 1f);
         rsl.setMargins(dp(8), 0, 0, 0);
         bRow.addView(rs, rsl);
         box.addView(bRow);
-        box.addView(label("Backup keeps favorites, albums, names, covers, lyrics and your looks.", t.mute, 12, false));
+        long lastB = prefs.getLong("backup_last", 0);
+        box.addView(label("Backup keeps favorites, albums, names, covers, lyrics and your looks. "
+                + (backupTree() == null ? "Tap Back up now to set it up." : "It's saved in Music/Backup, the newest replaces the old one, and it backs up by itself every day."
+                + (lastB > 0 ? " Last backup: " + android.text.format.DateFormat.getMediumDateFormat(this).format(new java.util.Date(lastB)) + "." : "")),
+                t.mute, 12, false));
 
         Set<String> hs = prefs.getStringSet("hidden_songs", new HashSet<>());
         if (!hs.isEmpty()) {
@@ -1428,6 +1437,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         super.onActivityResult(req, res, data);
         if (req == ORGANIZE) { if (res == RESULT_OK) finishOrganize(); return; }
         if (req == DELETE_REQ) { onDeleteAllowed(res); return; }
+        if (req == PICK_BACKUP_TREE) { onBackupTreePicked(res, data); return; }
         if (req == BACKUP_SAVE || req == BACKUP_OPEN) {
             if (res == RESULT_OK && data != null && data.getData() != null) {
                 if (req == BACKUP_SAVE) writeBackup(data.getData()); else readBackup(data.getData());
@@ -3023,7 +3033,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     // ---------- backup & restore ----------
-    void writeBackup(Uri dest) {
+    void writeBackup(Uri dest) { writeBackup(dest, false); }
+
+    void writeBackup(Uri dest, boolean quiet) {
         pool.execute(() -> {
             boolean ok = false;
             try {
@@ -3057,8 +3069,132 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 ok = true;
             } catch (Exception ignored) { }
             final boolean fok = ok;
-            handler.post(() -> toast(fok ? "Backed up ✓ Keep the file somewhere safe." : "Couldn't save the backup"));
+            handler.post(() -> {
+                if (fok) prefs.edit().putLong("backup_last", System.currentTimeMillis()).apply();
+                if (!quiet) toast(fok ? "Backed up to Music/Backup ✓" : "Couldn't save the backup");
+            });
         });
+    }
+
+    static final int PICK_BACKUP_TREE = 4253;
+    static final String BACKUP_DIR = "Backup", BACKUP_FILE = "MyMusic-backup.json";
+
+    Uri backupTree() { String u = prefs.getString("backup_tree", null); return u == null ? null : Uri.parse(u); }
+
+    /** One time: Android needs you to pick the Music folder so the app can keep its backup in Music/Backup. */
+    void askBackupFolder(boolean thenBackup) {
+        prefs.edit().putBoolean("backup_asked", true).apply();
+        dialog().setTitle("Set up backups")
+                .setMessage("Your backup will be kept in Music/Backup. The newest one replaces the old one, and it backs up by itself every day.\n\n"
+                        + "Android will open your files: choose the Music folder and tap \"Use this folder\", then Allow.")
+                .setPositiveButton("Choose Music folder", (d, w) -> {
+                    backupAfterPick = thenBackup;
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    if (Build.VERSION.SDK_INT >= 26) i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                            Uri.parse("content://com.android.externalstorage.documents/document/primary%3AMusic"));
+                    try { startActivityForResult(i, PICK_BACKUP_TREE); } catch (Exception e) { toast("Couldn't open your files"); }
+                })
+                .setNegativeButton("Not now", null).show();
+    }
+
+    boolean backupAfterPick = true;
+
+    void onBackupTreePicked(int res, Intent data) {
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        Uri tree = data.getData();
+        try {
+            getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (Exception e) { toast("Android didn't allow that folder. Try again and choose Music."); return; }
+        prefs.edit().putString("backup_tree", tree.toString()).apply();
+        if (backupAfterPick) backupNow(false);
+    }
+
+    /** Finds a file or folder by name inside a folder of the picked tree; null if it isn't there. */
+    Uri findChild(Uri tree, String parentDocId, String name) {
+        Uri kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId);
+        try (Cursor c = getContentResolver().query(kids, new String[]{
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+            while (c != null && c.moveToNext())
+                if (name.equalsIgnoreCase(c.getString(1))) return android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0));
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    /** The backup file in Music/Backup (made if it isn't there yet). */
+    Uri backupFile(boolean create) throws Exception {
+        Uri tree = backupTree();
+        if (tree == null) return null;
+        String rootId = android.provider.DocumentsContract.getTreeDocumentId(tree);
+        Uri root = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, rootId);
+        Uri dir = findChild(tree, rootId, BACKUP_DIR);
+        if (dir == null) {
+            if (!create) return null;
+            dir = android.provider.DocumentsContract.createDocument(getContentResolver(), root,
+                    android.provider.DocumentsContract.Document.MIME_TYPE_DIR, BACKUP_DIR);
+            if (dir == null) throw new Exception("no folder");
+        }
+        String dirId = android.provider.DocumentsContract.getDocumentId(dir);
+        Uri f = findChild(tree, dirId, BACKUP_FILE);
+        if (f == null && create) f = android.provider.DocumentsContract.createDocument(getContentResolver(), dir, "application/json", BACKUP_FILE);
+        return f;
+    }
+
+    void backupNow(boolean quiet) {
+        pool.execute(() -> {
+            Uri f = null;
+            try { f = backupFile(true); } catch (Exception ignored) { }
+            final Uri ff = f;
+            handler.post(() -> {
+                if (ff == null) {
+                    if (!quiet) {
+                        prefs.edit().remove("backup_tree").apply(); // permission gone (e.g. after a restore on a new phone)
+                        toast("Couldn't reach Music/Backup. Choose the Music folder again.");
+                        askBackupFolder(true);
+                    }
+                    return;
+                }
+                writeBackup(ff, quiet);
+            });
+        });
+    }
+
+    /** Daily automatic backup, replacing the last one. */
+    void autoBackup() {
+        if (backupTree() == null) {
+            // first time: offer to set it up once, after there's something worth keeping
+            if (!prefs.getBoolean("backup_asked", false) && !all.isEmpty())
+                handler.postDelayed(() -> { if (!prefs.getBoolean("backup_asked", false)) askBackupFolder(true); }, 2500);
+            return;
+        }
+        if (System.currentTimeMillis() - prefs.getLong("backup_last", 0) > 24L * 3600 * 1000) backupNow(true);
+    }
+
+    void askRestore() {
+        pool.execute(() -> {
+            Uri f = null;
+            try { f = backupFile(false); } catch (Exception ignored) { }
+            final Uri ff = f;
+            handler.post(() -> {
+                if (ff == null) { openBackupPicker(); return; }
+                long last = prefs.getLong("backup_last", 0);
+                dialog().setTitle("Restore your backup?")
+                        .setMessage("This puts back your favorites, albums, names, covers, lyrics and looks from Music/Backup"
+                                + (last > 0 ? " (saved " + android.text.format.DateFormat.getMediumDateFormat(this).format(new java.util.Date(last)) + ")" : "")
+                                + ". What you have now gets replaced.")
+                        .setPositiveButton("Restore", (d, w) -> readBackup(ff))
+                        .setNeutralButton("Other file…", (d, w) -> openBackupPicker())
+                        .setNegativeButton("Cancel", null).show();
+            });
+        });
+    }
+
+    void openBackupPicker() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try { startActivityForResult(i, BACKUP_OPEN); } catch (Exception ignored) { }
     }
 
     void readBackup(Uri src) {
@@ -3075,6 +3211,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 JSONObject root = new JSONObject(txt);
                 if (!"MyMusic".equals(root.optString("app"))) throw new Exception("not a My Music backup");
                 JSONObject p = root.getJSONObject("prefs");
+                String keepTree = prefs.getString("backup_tree", null), keepRoot = prefs.getString("song_root", null);
+                long keepLast = prefs.getLong("backup_last", 0);
                 SharedPreferences.Editor ed = prefs.edit().clear();
                 java.util.Iterator<String> keys = p.keys();
                 while (keys.hasNext()) {
@@ -3087,6 +3225,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     else if (o.has("f")) ed.putFloat(k, (float) o.getDouble("f"));
                     else if (o.has("set")) { Set<String> set = new HashSet<>(); JSONArray a = o.getJSONArray("set"); for (int i = 0; i < a.length(); i++) set.add(a.getString(i)); ed.putStringSet(k, set); }
                 }
+                if (keepTree != null) ed.putString("backup_tree", keepTree); else ed.remove("backup_tree");
+                if (keepRoot != null) ed.putString("song_root", keepRoot);
+                ed.putLong("backup_last", keepLast);
+                ed.putBoolean("backup_asked", true);
                 ed.commit();
                 JSONObject covers = root.optJSONObject("covers");
                 if (covers != null) {

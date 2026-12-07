@@ -360,9 +360,9 @@ final class Converter {
         }
     }
 
-    /** Puts the MP3 into Music/o/<style>/ so it shows up in My Music (and on a computer). */
+    /** Puts the MP3 into the songs folder (Music/Songs or Music/o), in its style folder, so it shows up in My Music. */
     static Uri save(Context ctx, File mp3, Result r) throws IOException {
-        String folder = "Music/o/" + (r.style == null || r.style.isEmpty() ? "Not sure" : r.style) + "/";
+        String folder = MainActivity.ORG_ROOT + (r.style == null || r.style.isEmpty() ? "Not sure" : r.style) + "/";
         if (Build.VERSION.SDK_INT >= 29) {
             ContentValues v = new ContentValues();
             v.put(MediaStore.Audio.Media.DISPLAY_NAME, r.fileName);
