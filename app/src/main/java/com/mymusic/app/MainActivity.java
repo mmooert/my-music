@@ -131,7 +131,41 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             new Theme("Sakura (light)", "#FFF5F8", "#FFFFFF", "#3A1424", "#9A7384", "#F06292", "#BA68C8", true),
             new Theme("Lemonade (light)", "#FFFDE8", "#FFFFFF", "#2E2A10", "#8A8460", "#F9A825", "#43A047", true),
             new Theme("Sky (light)", "#EEF5FF", "#FFFFFF", "#0F1E3A", "#6A7C99", "#2979FF", "#00BFA5", true),
+            new Theme("White", "#FFFFFF", "#F2F2F2", "#111111", "#6B6B6B", "#1F1F1F", "#4A4A4A", true),
+            new Theme("Dark", "#000000", "#141414", "#FFFFFF", "#9A9A9A", "#3A3A3A", "#5C5C5C", false),
     };
+
+    /** Which moving background goes with each theme. */
+    static String effectFor(String theme) {
+        switch (theme) {
+            case "Matrix": return "matrix";
+            case "Retro arcade": return "retro";
+            case "Synthwave": return "synth";
+            case "Galaxy": return "stars";
+            case "Ocean": case "Deep sea": case "Candy (light)": case "Bubblegum (light)": case "Lemonade (light)": return "bubbles";
+            case "Lava": case "Pumpkin": return "embers";
+            case "Cherry": case "Sakura (light)": return "petals";
+            case "Mint (light)": return "leaves";
+            case "Arctic (light)": case "Sky (light)": return "snow";
+            case "Forest": case "Midnight green": return "fireflies";
+            case "Aurora": case "Purple haze": return "aurora";
+            case "Gold": case "Royal": case "Lavender (light)": return "sparkle";
+            case "Coffee": return "steam";
+            case "Blood moon": return "moon";
+            case "Neon night": return "neon";
+            case "Steel": return "rain";
+            case "Paper (light)": case "Graphite": case "White": case "Dark": return "dust";
+            default: return "orbs";
+        }
+    }
+
+    /** Retro arcade writes everything in pixel letters. */
+    Typeface pixelFont;
+    boolean pixelText() { return t != null && t.name.equals("Retro arcade") && prefs.getBoolean("pixel_font", true); }
+    Typeface pixel() {
+        if (pixelFont == null) { try { pixelFont = Typeface.createFromAsset(getAssets(), "fonts/PressStart2P-Regular.ttf"); } catch (Exception e) { pixelFont = Typeface.MONOSPACE; } }
+        return pixelFont;
+    }
 
 
     /** Which look goes with each style folder (the same styles the auto-organizer uses). */
@@ -544,6 +578,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (pendingAction != null) { String pa = pendingAction; pendingAction = null; runAction(pa); }
         if (pendingShare != null) { String ps = pendingShare; pendingShare = null; showConvert(ps, true); }
         autoBackup();
+        if (!petGreeted && new PetCare(this).giftWaiting()) { petGreeted = true; handler.postDelayed(() -> showPetGift(null), 1800); }
         scanExtraFolders();
         handler.postDelayed(this::checkNewSongs, 1200);
     }
@@ -1908,6 +1943,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     long careChecked = 0;
+    boolean petGreeted = false;
 
     final Runnable ticker = new Runnable() {
         @Override public void run() {
@@ -4295,6 +4331,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Path path = new Path();
         String kind;
+        boolean forceSleep = false, dirty = false;
         float t0 = 0f, jump = 0f;
         long blinkAt = 0, startNs = System.nanoTime(), lastNs = 0, jumpNs = 0;
         ValueAnimator anim;
@@ -4343,7 +4380,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             float size = Math.min(getWidth(), getHeight());
             u = size / 100f;
             if (u <= 0) return;
-            boolean playing = isPlaying();
+            boolean playing = isPlaying() && !forceSleep;
             float beat = (float) Math.abs(Math.sin(t0 * Math.PI * 2.1)); // about 126 bpm
             float hop = playing ? beat * 6f : 0f;
             hop += (float) Math.sin(jump * Math.PI) * 14f;
@@ -4357,6 +4394,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             // drawn a bit smaller and sitting at the bottom, so jumps and dancing stay inside the box
             float s0 = 0.72f, ox = size * (1 - s0) / 2f, oy = size * (1 - s0);
             art.u = u;
+            art.dirty = dirty;
             art.oval(c, 30, 92, 70, 98, withAlpha(Color.BLACK, 55));
             c.save();
             c.translate(ox, oy - X(hop));
@@ -4446,46 +4484,97 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             TextView streak = label(icText(R.drawable.ic_auto, "Streak " + pet.streak), t.acc, 15, true);
             head.addView(streak);
             box.addView(head);
-            box.addView(label("Age " + pet.ageDays() + " day" + (pet.ageDays() == 1 ? "" : "s") + "  ·  best streak " + pet.best, t.mute, 12, false));
+            TextView meta = label("", t.mute, 12, false);
+            box.addView(meta);
             PetView big = new PetView(this, pet.kind);
             box.addView(big, new LinearLayout.LayoutParams(-1, dp(170)));
-            TextView status = label(pet.status(), t.ink, 15, true);
+            TextView status = label("", t.ink, 15, true);
             status.setGravity(Gravity.CENTER);
             box.addView(status);
             android.widget.ProgressBar food = careBar(box, "Food", pet.hunger, 0xFFFFC857);
             android.widget.ProgressBar fun = careBar(box, "Fun", pet.happy, 0xFF7CF29C);
-            LinearLayout btns = new LinearLayout(this);
-            btns.setPadding(0, dp(14), 0, 0);
-            Button feed = pill("Feed", true), play = pill("Play", false);
-            btns.addView(feed, new LinearLayout.LayoutParams(0, dp(46), 1f));
-            LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(0, dp(46), 1f);
-            pl.setMargins(dp(8), 0, 0, 0);
-            btns.addView(play, pl);
-            box.addView(btns);
+            android.widget.ProgressBar clean = careBar(box, "Clean", pet.clean, 0xFF64B5F6);
+            android.widget.ProgressBar energy = careBar(box, "Energy", pet.energy, 0xFFB39DDB);
+
+            // six care buttons
+            String[] names = {"Feed", "Play", "Wash", "Cuddle", "Treat", pet.asleep ? "Wake up" : "Sleep"};
+            int[] icons = {R.drawable.g_cake, R.drawable.ic_games, R.drawable.g_bath, R.drawable.n_heart_on, R.drawable.g_star, R.drawable.g_moon};
+            Button[] btn = new Button[6];
+            LinearLayout grid = new LinearLayout(this);
+            grid.setOrientation(LinearLayout.VERTICAL);
+            grid.setPadding(0, dp(12), 0, 0);
+            for (int r = 0; r < 2; r++) {
+                LinearLayout row = new LinearLayout(this);
+                for (int c = 0; c < 3; c++) {
+                    int i = r * 3 + c;
+                    btn[i] = pill(icText(icons[i], names[i]), i == 0);
+                    btn[i].setTextSize(13);
+                    btn[i].setPadding(dp(4), 0, dp(4), 0);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+                    lp.setMargins(c == 0 ? 0 : dp(6), 0, 0, dp(6));
+                    row.addView(btn[i], lp);
+                }
+                grid.addView(row);
+            }
+            box.addView(grid);
+            LinearLayout gifts = new LinearLayout(this);
+            gifts.setGravity(Gravity.CENTER_VERTICAL);
+            gifts.setPadding(0, dp(8), 0, dp(4));
+            box.addView(section("Gifts from " + pet.name));
+            android.widget.HorizontalScrollView gs = new android.widget.HorizontalScrollView(this);
+            gs.addView(gifts);
+            box.addView(gs);
             box.addView(label("Tip: add the \"My pet\" widget to your home screen to feed it from there.", t.mute, 12, false));
-            feed.setOnClickListener(v -> {
+
+            Runnable show = () -> {
                 PetCare c = new PetCare(this);
-                int before = c.streak;
-                toast(c.feed());
                 food.setProgress(Math.round(c.hunger));
+                fun.setProgress(Math.round(c.happy));
+                clean.setProgress(Math.round(c.clean));
+                energy.setProgress(Math.round(c.energy));
                 status.setText(c.status());
                 streak.setText(icText(R.drawable.ic_auto, "Streak " + c.streak));
-                big.jumpNs = System.nanoTime();
-                if (c.streak > before) confetti(); else heartBurst(feed, 0xFFFFC857, false);
+                meta.setText("Age " + c.ageDays() + " day" + (c.ageDays() == 1 ? "" : "s") + "  ·  " + c.loveLevel() + "  ·  best streak " + c.best);
+                btn[5].setText(icText(R.drawable.g_moon, c.asleep ? "Wake up" : "Sleep"));
+                big.forceSleep = c.asleep;
+                big.dirty = c.dirty();
                 careSad = c.sad();
+                gifts.removeAllViews();
+                for (int g = 0; g < PetCare.GIFTS.length; g++) {
+                    int n = c.giftCount(g);
+                    if (n == 0) continue;
+                    TextView gi = label(TextUtils.concat(icon(giftIcon(g), 1.3f), " ×" + n), PetCare.GIFT_COLORS[g], 15, true);
+                    gi.setPadding(dp(8), dp(6), dp(8), dp(6));
+                    gi.setBackground(round(withAlpha(PetCare.GIFT_COLORS[g], 30), 14));
+                    LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-2, -2);
+                    gl.setMargins(0, 0, dp(6), 0);
+                    gifts.addView(gi, gl);
+                }
+                if (gifts.getChildCount() == 0) gifts.addView(label("Come back every day for a surprise.", t.mute, 13, false));
                 PetWidget.push(this);
-            });
-            play.setOnClickListener(v -> {
-                PetCare c = new PetCare(this);
-                toast(c.play());
-                fun.setProgress(Math.round(c.happy));
-                food.setProgress(Math.round(c.hunger));
-                status.setText(c.status());
-                big.jumpNs = System.nanoTime();
-                heartBurst(play, t.acc, false);
-                careSad = c.sad();
-                PetWidget.push(this);
-            });
+            };
+            show.run();
+            java.util.function.Function<PetCare, String>[] acts = new java.util.function.Function[]{
+                    (java.util.function.Function<PetCare, String>) PetCare::feed,
+                    (java.util.function.Function<PetCare, String>) PetCare::play,
+                    (java.util.function.Function<PetCare, String>) PetCare::wash,
+                    (java.util.function.Function<PetCare, String>) PetCare::cuddle,
+                    (java.util.function.Function<PetCare, String>) PetCare::treat,
+                    (java.util.function.Function<PetCare, String>) PetCare::sleepToggle};
+            for (int i = 0; i < 6; i++) {
+                final int k = i;
+                btn[i].setOnClickListener(v -> {
+                    PetCare c = new PetCare(this);
+                    int before = c.streak;
+                    toast(acts[k].apply(c));
+                    if (k != 5) big.jumpNs = System.nanoTime();
+                    if (k == 0 && c.streak > before) confetti();
+                    else if (k == 3) heartBurst(v, 0xFFFF4F6D, false);
+                    else if (k != 5) heartBurst(v, k == 2 ? 0xFF64B5F6 : t.acc, false);
+                    show.run();
+                });
+            }
+            if (pet.giftWaiting()) handler.postDelayed(() -> showPetGift(show), 500);
         }
         ScrollView sc = new ScrollView(this);
         sc.addView(box);
@@ -4494,11 +4583,76 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
     }
 
+    static int giftIcon(int g) {
+        switch (PetCare.GIFTS[g]) {
+            case "heart": return R.drawable.n_heart_on;
+            case "star": return R.drawable.g_star;
+            case "flower": return R.drawable.g_flower;
+            case "crown": return R.drawable.g_crown;
+            case "gem": return R.drawable.g_gem;
+            case "cake": return R.drawable.g_cake;
+            case "moon": return R.drawable.g_moon;
+            default: return R.drawable.ic_music;
+        }
+    }
+
+    /** Once a day: your pet did something today and gives you a gift with a little love note. */
+    void showPetGift(Runnable after) {
+        PetCare pet = new PetCare(this);
+        String[] gift = pet.takeGift();
+        if (gift == null) return;
+        int g = Integer.parseInt(gift[0]);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(22), dp(22), dp(22), dp(16));
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{withAlpha(PetCare.GIFT_COLORS[g], 90), t.card});
+        bg.setCornerRadius(dp(28));
+        box.setBackground(bg);
+        TextView today = label("Today " + pet.name + " " + gift[2] + "!", t.ink, 15, false);
+        today.setGravity(Gravity.CENTER);
+        box.addView(today);
+        PetView pv = new PetView(this, pet.kind);
+        box.addView(pv, new LinearLayout.LayoutParams(dp(130), dp(130)));
+        TextView ic = label(icon(giftIcon(g), 1f), PetCare.GIFT_COLORS[g], 64, false);
+        ic.setGravity(Gravity.CENTER);
+        box.addView(ic);
+        TextView love = label("\"" + gift[1] + "\"", t.ink, 22, true);
+        love.setGravity(Gravity.CENTER);
+        love.setPadding(0, dp(6), 0, dp(2));
+        box.addView(love);
+        TextView gave = label(pet.name + " gives you " + PetCare.GIFT_NAMES[g] + ".", t.mute, 14, false);
+        gave.setGravity(Gravity.CENTER);
+        box.addView(gave);
+        Button ok = pill("Thank you!", true);
+        LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(-1, dp(46));
+        ol.setMargins(0, dp(16), 0, 0);
+        box.addView(ok, ol);
+        FrameLayout frame = new FrameLayout(this);
+        frame.addView(box, new FrameLayout.LayoutParams(-1, -2));
+        AlertDialog d = new AlertDialog.Builder(this).setView(frame).create();
+        ok.setOnClickListener(v -> d.dismiss());
+        d.setOnDismissListener(x -> { if (after != null) after.run(); PetWidget.push(this); });
+        d.show();
+        if (d.getWindow() != null) d.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        pv.jumpNs = System.nanoTime();
+        // the gift bounces
+        ValueAnimator bob = ValueAnimator.ofFloat(0f, 1f);
+        bob.setDuration(900);
+        bob.setRepeatCount(ValueAnimator.INFINITE);
+        bob.setRepeatMode(ValueAnimator.REVERSE);
+        bob.addUpdateListener(x -> { float f = (float) x.getAnimatedValue(); ic.setTranslationY(-dp(8) * f); ic.setScaleX(1f + 0.08f * f); ic.setScaleY(1f + 0.08f * f); });
+        bob.start();
+        d.setOnDismissListener(x -> { bob.cancel(); if (after != null) after.run(); PetWidget.push(this); });
+        handler.postDelayed(this::confetti, 250);
+    }
+
     android.widget.ProgressBar careBar(LinearLayout box, String name, float value, int color) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(6), 0, 0);
-        row.addView(label(name, t.mute, 13, false), new LinearLayout.LayoutParams(dp(48), -2));
+        row.addView(label(name, t.mute, 13, false), new LinearLayout.LayoutParams(dp(58), -2));
         android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(100);
         bar.setProgress(Math.round(value));
@@ -5323,7 +5477,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         v.setText(text);
         v.setTextColor(color);
         v.setTextSize(size * textScale);
-        if (bold) v.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        if (pixelText()) { v.setTypeface(pixel()); v.setTextSize(size * textScale * 0.7f); v.setLineSpacing(0, 1.25f); }
+        else if (bold) v.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         return v;
     }
 
@@ -5331,6 +5486,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
+        if (pixelText()) { b.setTypeface(pixel()); }
         b.setTextSize(14);
         b.setTextColor(filled ? Color.WHITE : t.ink);
         b.setStateListAnimator(null);
@@ -5384,13 +5540,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(t.bg);
+        root.setBackgroundColor(Color.TRANSPARENT); // the moving theme background shows through
 
         // header
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{withAlpha(t.acc, t.light ? 60 : 90), t.bg}));
+                new int[]{withAlpha(t.acc, t.light ? 60 : 90), Color.TRANSPARENT}));
         header.setPadding(dp(18), dp(18), dp(18), dp(4));
 
         LinearLayout top = new LinearLayout(this);
@@ -5485,7 +5641,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             frame.addView(shade, new FrameLayout.LayoutParams(-1, -1));
             frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
             screen.addView(frame, new FrameLayout.LayoutParams(-1, -1));
-        } else screen.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        } else {
+            if (prefs.getBoolean("theme_fx", true))
+                screen.addView(new ThemeFx(this, effectFor(t.name), t.bg, t.acc, t.acc2, t.ink, t.light, fx()), new FrameLayout.LayoutParams(-1, -1));
+            else screen.setBackgroundColor(t.bg);
+            screen.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        }
         setContentView(screen);
         setMode(mode == GAME ? GAMES : mode);
         if (keepPos > 0 && listView != null) listView.setSelection(keepPos);
@@ -5812,6 +5973,20 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, -2);
         gl.setMargins(0, 0, 0, dp(10));
         box.addView(gRow, gl);
+        android.widget.CheckBox moving = new android.widget.CheckBox(this);
+        moving.setText("Moving backgrounds (Matrix rain, retro games, stars…)");
+        moving.setTextColor(t.ink);
+        moving.setButtonTintList(android.content.res.ColorStateList.valueOf(t.acc));
+        moving.setChecked(prefs.getBoolean("theme_fx", true));
+        moving.setOnCheckedChangeListener((cb, on) -> { prefs.edit().putBoolean("theme_fx", on).apply(); buildUi(); });
+        box.addView(moving);
+        android.widget.CheckBox pixelBox = new android.widget.CheckBox(this);
+        pixelBox.setText("Pixel letters in Retro arcade");
+        pixelBox.setTextColor(t.ink);
+        pixelBox.setButtonTintList(android.content.res.ColorStateList.valueOf(t.acc));
+        pixelBox.setChecked(prefs.getBoolean("pixel_font", true));
+        pixelBox.setOnCheckedChangeListener((cb, on) -> { prefs.edit().putBoolean("pixel_font", on).apply(); buildUi(); });
+        box.addView(pixelBox);
         final int curIdx = genreOn ? -1 : prefs.getInt("theme", 0);
         for (int i = 0; i < THEMES.length; i++) {
             final int idx = i;

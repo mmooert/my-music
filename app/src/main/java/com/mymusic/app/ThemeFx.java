@@ -1,0 +1,428 @@
+package com.mymusic.app;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.view.View;
+import android.view.animation.LinearInterpolator;
+
+import java.util.Random;
+
+/**
+ * The moving background behind the app, matching the theme:
+ * Matrix rains 0s and 1s, Retro arcade plays little old-game scenes, Galaxy twinkles, Ocean bubbles, and so on.
+ */
+final class ThemeFx extends View {
+    final String fx;
+    final int bg, acc, acc2, ink;
+    final boolean light, animate;
+    final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Path path = new Path();
+    final long start = System.nanoTime();
+    float t = 0f;
+    ValueAnimator anim;
+    float[] px, py, ps, pz, pp; // particle x, y, speed, size, phase (0..1 of the view)
+    int n = 0;
+    final float d; // 1dp
+
+    ThemeFx(Context c, String fx, int bg, int acc, int acc2, int ink, boolean light, boolean animate) {
+        super(c);
+        this.fx = fx; this.bg = bg; this.acc = acc; this.acc2 = acc2; this.ink = ink; this.light = light; this.animate = animate;
+        d = c.getResources().getDisplayMetrics().density;
+        int count;
+        switch (fx) {
+            case "stars": count = 110; break;
+            case "snow": count = 70; break;
+            case "embers": count = 45; break;
+            case "dust": count = 40; break;
+            case "rain": count = 60; break;
+            case "sparkle": count = 30; break;
+            case "bubbles": count = 26; break;
+            case "petals": case "leaves": count = 22; break;
+            case "fireflies": count = 22; break;
+            case "retro": count = 60; break;
+            default: count = 8;
+        }
+        Random r = new Random(fx.hashCode());
+        n = count;
+        px = new float[n]; py = new float[n]; ps = new float[n]; pz = new float[n]; pp = new float[n];
+        for (int i = 0; i < n; i++) { px[i] = r.nextFloat(); py[i] = r.nextFloat(); ps[i] = 0.4f + r.nextFloat(); pz[i] = r.nextFloat(); pp[i] = r.nextFloat(); }
+    }
+
+    static int a(int c, float alpha) { return (Math.max(0, Math.min(255, (int) (alpha * 255))) << 24) | (c & 0xFFFFFF); }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (!animate) return;
+        anim = ValueAnimator.ofFloat(0f, 1f);
+        anim.setDuration(1000);
+        anim.setRepeatCount(ValueAnimator.INFINITE);
+        anim.setInterpolator(new LinearInterpolator());
+        anim.addUpdateListener(x -> { t = (System.nanoTime() - start) / 1e9f; invalidate(); });
+        if (getWindowVisibility() == VISIBLE) anim.start();
+    }
+
+    @Override protected void onWindowVisibilityChanged(int v) {
+        super.onWindowVisibilityChanged(v);
+        if (anim == null) return;
+        if (v == VISIBLE) { if (!anim.isStarted()) anim.start(); } else anim.cancel(); // no battery use when hidden
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        if (anim != null) anim.cancel();
+        super.onDetachedFromWindow();
+    }
+
+    static float frac(float v) { return v - (float) Math.floor(v); }
+
+    @Override protected void onDraw(Canvas c) {
+        int w = getWidth(), h = getHeight();
+        c.drawColor(bg);
+        if (w == 0 || h == 0) return;
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        switch (fx) {
+            case "matrix": matrix(c, w, h); break;
+            case "retro": retro(c, w, h); break;
+            case "synth": synth(c, w, h); break;
+            case "stars": stars(c, w, h); break;
+            case "bubbles": bubbles(c, w, h); break;
+            case "embers": embers(c, w, h); break;
+            case "petals": petals(c, w, h, acc2); break;
+            case "leaves": petals(c, w, h, acc); break;
+            case "snow": snow(c, w, h); break;
+            case "fireflies": fireflies(c, w, h); break;
+            case "aurora": aurora(c, w, h); break;
+            case "sparkle": sparkle(c, w, h); break;
+            case "steam": steam(c, w, h); break;
+            case "moon": moon(c, w, h); break;
+            case "neon": neon(c, w, h); break;
+            case "rain": rain(c, w, h); break;
+            case "dust": dust(c, w, h); break;
+            default: orbs(c, w, h);
+        }
+    }
+
+    // ---- Matrix: falling 0s and 1s
+    void matrix(Canvas c, int w, int h) {
+        float cs = 15 * d;
+        p.setTypeface(Typeface.MONOSPACE);
+        p.setTextSize(cs);
+        p.setTextAlign(Paint.Align.CENTER);
+        int cols = (int) (w / cs) + 1, rows = (int) (h / cs) + 2;
+        for (int col = 0; col < cols; col++) {
+            float speed = 4 + (col * 37 % 7);              // rows per second
+            float offset = (col * 53 % 97) / 97f * rows * 2;
+            float head = (offset + t * speed) % (rows + 18);
+            for (int k = 0; k < 16; k++) {
+                int row = (int) head - k;
+                if (row < 0 || row > rows) continue;
+                float alpha = k == 0 ? 0.55f : 0.42f * (1f - k / 16f);
+                p.setColor(k == 0 ? a(0xCCFFCC, alpha) : a(acc, alpha));
+                int bit = ((col * 31 + row * 17 + (int) (t * 6) * (k == 0 ? 1 : 0)) & 1);
+                c.drawText(bit == 0 ? "0" : "1", col * cs + cs / 2, row * cs, p);
+            }
+        }
+    }
+
+    // ---- Retro arcade: pixel stars, and every 20 s a little old-game scene runs across the screen
+    static final String[] INVADER_A = {
+            "00100000100", "00010001000", "00111111100", "01101110110", "11111111111", "10111111101", "10100000101", "00011011000"};
+    static final String[] INVADER_B = {
+            "00100000100", "10010001001", "10111111101", "11101110111", "11111111111", "01111111110", "00100000100", "01000000010"};
+    static final String[] GHOST = {
+            "0011111100", "0111111110", "1100111001", "1100111001", "1111111111", "1111111111", "1111111111", "1101101101"};
+
+    void sprite(Canvas c, String[] rows, float x, float y, float px, int color) {
+        p.setColor(color);
+        for (int r = 0; r < rows.length; r++)
+            for (int col = 0; col < rows[r].length(); col++)
+                if (rows[r].charAt(col) == '1') c.drawRect(x + col * px, y + r * px, x + (col + 1) * px, y + (r + 1) * px, p);
+    }
+
+    void retro(Canvas c, int w, int h) {
+        float pix = 3 * d;
+        for (int i = 0; i < n; i++) { // pixel stars
+            float tw = (float) (0.5 + 0.5 * Math.sin(t * (1 + ps[i]) + pp[i] * 6.28));
+            p.setColor(a(i % 3 == 0 ? acc2 : ink, 0.12f + 0.3f * tw));
+            float x = (int) (px[i] * w / pix) * pix, y = (int) (py[i] * h / pix) * pix;
+            c.drawRect(x, y, x + pix * (pz[i] > 0.8f ? 2 : 1), y + pix * (pz[i] > 0.8f ? 2 : 1), p);
+        }
+        float period = 20f, cyc = t % period;
+        int scene = (int) (t / period) % 2;
+        if (cyc > 9f) return; // scene over: back to normal
+        float k = cyc / 9f;
+        if (scene == 0) { // space invaders marching across, a ship shooting from below
+            float s = 4 * d, step = (float) Math.floor(cyc * 2) % 2;
+            float x0 = -6 * 13 * s + k * (w + 6 * 13 * s);
+            for (int i = 0; i < 5; i++) sprite(c, step == 0 ? INVADER_A : INVADER_B, x0 + i * 15 * s, h * 0.2f + (i % 2) * 2 * s, s, a(acc, 0.55f));
+            float sx = w * (0.15f + 0.7f * (0.5f + 0.5f * (float) Math.sin(cyc * 1.3)));
+            p.setColor(a(acc2, 0.6f));
+            c.drawRect(sx - 5 * s, h * 0.86f, sx + 5 * s, h * 0.86f + 3 * s, p);
+            c.drawRect(sx - s, h * 0.86f - 2 * s, sx + s, h * 0.86f, p);
+            float shot = frac(cyc * 0.9f);
+            p.setColor(a(ink, 0.55f));
+            c.drawRect(sx - s * 0.4f, h * 0.86f - shot * h * 0.6f, sx + s * 0.4f, h * 0.86f - shot * h * 0.6f + 3 * s, p);
+        } else { // a chomper eating a row of dots, chased by a ghost
+            float s = 4 * d, y = h * 0.78f, x = -60 * d + k * (w + 140 * d);
+            p.setColor(a(ink, 0.45f));
+            for (float dx = 20 * d; dx < w; dx += 22 * d) if (dx > x + 10 * d) c.drawRect(dx, y - s / 2, dx + s, y + s / 2, p);
+            float mouth = (float) Math.abs(Math.sin(cyc * 10)) * 40;
+            p.setColor(a(0xFFD600, 0.75f));
+            c.drawArc(x - 9 * s / 2, y - 9 * s / 2, x + 9 * s / 2, y + 9 * s / 2, mouth, 360 - 2 * mouth, true, p);
+            sprite(c, GHOST, x - 75 * d, y - 4 * s, s, a(acc, 0.7f));
+            p.setColor(a(Color.WHITE, 0.8f));
+            c.drawRect(x - 75 * d + 2 * s, y - 2 * s, x - 75 * d + 3 * s, y - s, p);
+            c.drawRect(x - 75 * d + 6 * s, y - 2 * s, x - 75 * d + 7 * s, y - s, p);
+        }
+    }
+
+    // ---- Synthwave: a sun on the horizon and a moving neon grid
+    void synth(Canvas c, int w, int h) {
+        float hor = h * 0.66f, sr = w * 0.28f, cx = w / 2f;
+        p.setShader(new LinearGradient(0, hor - sr * 2, 0, hor, a(acc2, 0.55f), a(acc, 0.55f), Shader.TileMode.CLAMP));
+        c.save();
+        c.clipRect(0, 0, w, hor);
+        c.drawCircle(cx, hor, sr, p);
+        p.setShader(null);
+        p.setColor(bg);
+        for (int i = 0; i < 6; i++) { float yy = hor - sr * 0.12f * (i + 1) - i * i * 1.2f * d; c.drawRect(0, yy, w, yy + (2 + i) * d, p); }
+        c.restore();
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.5f * d);
+        for (int i = 0; i < 14; i++) { // lines coming toward you
+            float z = frac(i / 14f + t * 0.12f);
+            float yy = hor + (h - hor) * z * z;
+            p.setColor(a(acc, 0.15f + 0.35f * z));
+            c.drawLine(0, yy, w, yy, p);
+        }
+        p.setColor(a(acc, 0.3f));
+        for (int i = -10; i <= 10; i++) c.drawLine(cx + i * w * 0.02f, hor, cx + i * w * 0.18f, h, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    // ---- Galaxy: twinkling stars and a shooting star now and then
+    void stars(Canvas c, int w, int h) {
+        for (int i = 0; i < n; i++) {
+            float tw = (float) (0.5 + 0.5 * Math.sin(t * (0.8 + ps[i] * 2) + pp[i] * 6.28));
+            p.setColor(a(i % 7 == 0 ? acc2 : ink, 0.1f + 0.45f * tw * (0.4f + pz[i] * 0.6f)));
+            c.drawCircle(px[i] * w, py[i] * h, (0.6f + pz[i] * 1.4f) * d, p);
+        }
+        float sc = t % 7f;
+        if (sc < 0.9f) {
+            float k = sc / 0.9f, sx = w * (0.2f + 0.6f * frac((float) Math.floor(t / 7f) * 0.37f)), sy = h * 0.15f;
+            float x = sx + k * w * 0.4f, y = sy + k * h * 0.25f;
+            p.setStrokeWidth(2 * d);
+            p.setShader(new LinearGradient(x, y, x - 60 * d, y - 38 * d, a(ink, 0.8f * (1 - k)), a(ink, 0), Shader.TileMode.CLAMP));
+            c.drawLine(x, y, x - 60 * d, y - 38 * d, p);
+            p.setShader(null);
+        }
+    }
+
+    // ---- Ocean / candy: bubbles floating up
+    void bubbles(Canvas c, int w, int h) {
+        p.setStrokeWidth(1.3f * d);
+        for (int i = 0; i < n; i++) {
+            float y = h * (1.1f - frac(py[i] + t * 0.03f * ps[i]) * 1.25f);
+            float x = px[i] * w + (float) Math.sin(t * ps[i] + pp[i] * 6) * 12 * d;
+            float r = (4 + pz[i] * 14) * d;
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(a(light ? acc : acc2, 0.08f));
+            c.drawCircle(x, y, r, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setColor(a(light ? acc : acc2, 0.3f));
+            c.drawCircle(x, y, r, p);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(a(Color.WHITE, 0.35f));
+            c.drawCircle(x - r * 0.35f, y - r * 0.35f, r * 0.18f, p);
+        }
+    }
+
+    // ---- Lava / pumpkin: glowing embers rising
+    void embers(Canvas c, int w, int h) {
+        for (int i = 0; i < n; i++) {
+            float k = frac(py[i] + t * 0.05f * ps[i]);
+            float y = h * (1.05f - k * 1.1f), x = px[i] * w + (float) Math.sin(t * 1.5f * ps[i] + pp[i] * 6) * 18 * d;
+            float fl = (float) (0.6 + 0.4 * Math.sin(t * 9 * ps[i] + i));
+            float r = (1.5f + pz[i] * 2.5f) * d;
+            p.setShader(new RadialGradient(x, y, r * 4, a(i % 2 == 0 ? acc : acc2, 0.5f * fl * (1 - k)), a(acc, 0), Shader.TileMode.CLAMP));
+            c.drawCircle(x, y, r * 4, p);
+            p.setShader(null);
+            p.setColor(a(0xFFE0A0, 0.7f * fl * (1 - k)));
+            c.drawCircle(x, y, r * 0.8f, p);
+        }
+    }
+
+    // ---- Cherry / sakura: petals drifting down (mint: leaves)
+    void petals(Canvas c, int w, int h, int col) {
+        for (int i = 0; i < n; i++) {
+            float y = h * (frac(py[i] + t * 0.035f * ps[i]) * 1.2f - 0.1f);
+            float x = frac(px[i] + (float) Math.sin(t * 0.5f + pp[i] * 6) * 0.04f + t * 0.01f) * w;
+            float s = (5 + pz[i] * 6) * d;
+            c.save();
+            c.translate(x, y);
+            c.rotate((t * 60 * ps[i] + pp[i] * 360) % 360);
+            c.scale(1f, 0.55f + 0.45f * (float) Math.abs(Math.sin(t * 2 * ps[i] + i)));
+            p.setColor(a(col, 0.45f));
+            c.drawOval(-s, -s * 0.6f, s, s * 0.6f, p);
+            c.restore();
+        }
+    }
+
+    // ---- Arctic / sky: snow
+    void snow(Canvas c, int w, int h) {
+        for (int i = 0; i < n; i++) {
+            float y = h * (frac(py[i] + t * 0.04f * ps[i]) * 1.1f - 0.05f);
+            float x = px[i] * w + (float) Math.sin(t * ps[i] + pp[i] * 6) * 14 * d;
+            p.setColor(a(light ? acc : Color.WHITE, light ? 0.25f : 0.5f * (0.4f + pz[i] * 0.6f)));
+            c.drawCircle(x, y, (1.2f + pz[i] * 2.6f) * d, p);
+        }
+    }
+
+    // ---- Forest: fireflies wandering and glowing
+    void fireflies(Canvas c, int w, int h) {
+        for (int i = 0; i < n; i++) {
+            float x = w * (px[i] + 0.08f * (float) Math.sin(t * 0.4f * ps[i] + pp[i] * 6));
+            float y = h * (py[i] + 0.06f * (float) Math.cos(t * 0.33f * ps[i] + pp[i] * 9));
+            float glow = (float) Math.max(0, Math.sin(t * (0.8 + ps[i]) + pp[i] * 6.28));
+            int col = 0xD4FF6A;
+            p.setShader(new RadialGradient(x, y, 14 * d, a(col, 0.45f * glow), a(col, 0), Shader.TileMode.CLAMP));
+            c.drawCircle(x, y, 14 * d, p);
+            p.setShader(null);
+            p.setColor(a(0xF4FFB0, 0.85f * glow));
+            c.drawCircle(x, y, 1.8f * d, p);
+        }
+    }
+
+    // ---- Aurora / purple haze: waving light curtains
+    void aurora(Canvas c, int w, int h) {
+        for (int b = 0; b < 3; b++) {
+            path.reset();
+            float base = h * (0.18f + b * 0.12f);
+            path.moveTo(0, base);
+            for (int x = 0; x <= w; x += (int) (12 * d)) {
+                float y = base + (float) (Math.sin(x / (w * 0.22) + t * (0.4 + b * 0.15) + b) * h * 0.05
+                        + Math.sin(x / (w * 0.09) - t * 0.7) * h * 0.012);
+                path.lineTo(x, y);
+            }
+            path.lineTo(w, base + h * 0.3f);
+            path.lineTo(0, base + h * 0.3f);
+            path.close();
+            int col = b == 1 ? acc2 : acc;
+            p.setShader(new LinearGradient(0, base - h * 0.06f, 0, base + h * 0.3f, a(col, 0.28f), a(col, 0), Shader.TileMode.CLAMP));
+            c.drawPath(path, p);
+        }
+        p.setShader(null);
+    }
+
+    // ---- Gold / royal / lavender: little stars sparkling on and off
+    void sparkle(Canvas c, int w, int h) {
+        for (int i = 0; i < n; i++) {
+            float k = frac(t * 0.25f * ps[i] + pp[i]);
+            float s = (float) Math.sin(k * Math.PI);
+            if (s < 0.05f) continue;
+            float x = frac(px[i] + (float) Math.floor(t * 0.25f * ps[i] + pp[i]) * 0.31f) * w;
+            float y = frac(py[i] + (float) Math.floor(t * 0.25f * ps[i] + pp[i]) * 0.57f) * h;
+            float r = (4 + pz[i] * 7) * d * s;
+            p.setColor(a(i % 2 == 0 ? acc : acc2, 0.6f * s));
+            path.reset();
+            path.moveTo(x, y - r); path.lineTo(x + r * 0.22f, y - r * 0.22f); path.lineTo(x + r, y); path.lineTo(x + r * 0.22f, y + r * 0.22f);
+            path.lineTo(x, y + r); path.lineTo(x - r * 0.22f, y + r * 0.22f); path.lineTo(x - r, y); path.lineTo(x - r * 0.22f, y - r * 0.22f);
+            path.close();
+            c.drawPath(path, p);
+        }
+    }
+
+    // ---- Coffee: steam curling up
+    void steam(Canvas c, int w, int h) {
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        for (int i = 0; i < 5; i++) {
+            float bx = w * (0.15f + i * 0.18f);
+            path.reset();
+            boolean first = true;
+            for (float k = 0; k <= 1.001f; k += 0.04f) {
+                float y = h * (1.0f - k);
+                float x = bx + (float) Math.sin(k * 7 + t * 0.9f + i * 1.7f) * 26 * d * k;
+                if (first) { path.moveTo(x, y); first = false; } else path.lineTo(x, y);
+            }
+            p.setStrokeWidth((10 + i % 3 * 5) * d);
+            p.setShader(new LinearGradient(0, h, 0, 0, a(ink, 0.0f), a(ink, 0.07f), Shader.TileMode.MIRROR));
+            c.drawPath(path, p);
+        }
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    // ---- Blood moon: a big red moon and drifting mist
+    void moon(Canvas c, int w, int h) {
+        float mx = w * 0.78f, my = h * 0.16f, r = w * 0.16f;
+        float pulse = (float) (0.85 + 0.15 * Math.sin(t * 0.8));
+        p.setShader(new RadialGradient(mx, my, r * 3, a(acc, 0.35f * pulse), a(acc, 0), Shader.TileMode.CLAMP));
+        c.drawCircle(mx, my, r * 3, p);
+        p.setShader(new RadialGradient(mx - r * 0.3f, my - r * 0.3f, r * 1.3f, a(acc2, 0.75f), a(acc, 0.6f), Shader.TileMode.CLAMP));
+        c.drawCircle(mx, my, r, p);
+        p.setShader(null);
+        for (int i = 0; i < 4; i++) {
+            float y = h * (0.35f + i * 0.17f), x = (frac(t * 0.015f * (1 + i * 0.3f) + i * 0.27f) * 1.6f - 0.3f) * w;
+            p.setShader(new RadialGradient(x, y, w * 0.5f, a(ink, 0.05f), a(ink, 0), Shader.TileMode.CLAMP));
+            c.drawOval(x - w * 0.5f, y - h * 0.06f, x + w * 0.5f, y + h * 0.06f, p);
+        }
+        p.setShader(null);
+    }
+
+    // ---- Neon night: glowing lines sweeping across
+    void neon(Canvas c, int w, int h) {
+        p.setStyle(Paint.Style.STROKE);
+        for (int i = 0; i < 6; i++) {
+            float k = frac(t * 0.08f * (1 + i * 0.25f) + i * 0.17f);
+            float y = -h * 0.2f + k * h * 1.4f;
+            int col = i % 2 == 0 ? acc : acc2;
+            p.setStrokeWidth(8 * d);
+            p.setColor(a(col, 0.08f));
+            c.drawLine(-w * 0.2f, y + w * 0.3f, w * 1.2f, y - w * 0.3f, p);
+            p.setStrokeWidth(1.6f * d);
+            p.setColor(a(col, 0.45f));
+            c.drawLine(-w * 0.2f, y + w * 0.3f, w * 1.2f, y - w * 0.3f, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    // ---- Steel: light rain
+    void rain(Canvas c, int w, int h) {
+        p.setStrokeWidth(1.2f * d);
+        for (int i = 0; i < n; i++) {
+            float y = h * (frac(py[i] + t * 0.5f * ps[i]) * 1.2f - 0.1f), x = frac(px[i] - t * 0.05f) * w;
+            p.setColor(a(ink, 0.12f + pz[i] * 0.12f));
+            c.drawLine(x, y, x - 6 * d, y + 18 * d, p);
+        }
+    }
+
+    // ---- Paper / graphite / plain: slow drifting specks
+    void dust(Canvas c, int w, int h) {
+        for (int i = 0; i < n; i++) {
+            float x = frac(px[i] + t * 0.006f * ps[i]) * w, y = frac(py[i] + (float) Math.sin(t * 0.2f + pp[i] * 6) * 0.02f) * h;
+            p.setColor(a(ink, 0.06f + pz[i] * 0.08f));
+            c.drawCircle(x, y, (1 + pz[i] * 1.8f) * d, p);
+        }
+    }
+
+    // ---- Sunset and others: big soft glowing orbs drifting
+    void orbs(Canvas c, int w, int h) {
+        for (int i = 0; i < n; i++) {
+            float x = w * (px[i] + 0.12f * (float) Math.sin(t * 0.1f * ps[i] + pp[i] * 6));
+            float y = h * (py[i] + 0.1f * (float) Math.cos(t * 0.08f * ps[i] + pp[i] * 6));
+            float r = w * (0.25f + pz[i] * 0.3f);
+            p.setShader(new RadialGradient(x, y, r, a(i % 2 == 0 ? acc : acc2, light ? 0.10f : 0.16f), a(acc, 0), Shader.TileMode.CLAMP));
+            c.drawCircle(x, y, r, p);
+        }
+        p.setShader(null);
+    }
+}

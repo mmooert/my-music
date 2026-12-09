@@ -11,6 +11,7 @@ final class PetArt {
     final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     final Path path = new Path();
     float u; // one unit = 1/100 of the drawing
+    boolean dirty = false; // needs a bath: muddy spots
 
     static final int INK = 0xFF2B2B33;
 
@@ -55,6 +56,11 @@ final class PetArt {
             case "frog": frog(c, dancing, closed, sad, beat); break;
             case "penguin": penguin(c, dancing, closed, sad, beat); break;
             default: cat(c, dancing, closed, sad, beat, wag);
+        }
+        if (dirty) { // mud spots and a little fly
+            oval(c, 34, 66, 42, 72, 0x99694A2B); oval(c, 56, 76, 66, 82, 0x99694A2B); oval(c, 44, 30, 50, 35, 0x88694A2B);
+            circle(c, 80, 30, 1.8f, INK);
+            line(c, 78, 28, 76, 25, 0.8f, 0x99FFFFFF); line(c, 82, 28, 84, 25, 0.8f, 0x99FFFFFF);
         }
     }
 
@@ -146,9 +152,14 @@ final class PetArt {
 
     /** The pet as a picture, for the home-screen widget. */
     static Bitmap bitmap(int px, String kind, boolean dead, boolean sleeping, boolean sad, boolean happy) {
+        return bitmap(px, kind, dead, sleeping, sad, happy, false);
+    }
+
+    static Bitmap bitmap(int px, String kind, boolean dead, boolean sleeping, boolean sad, boolean happy, boolean dirty) {
         Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
         PetArt a = new PetArt();
+        a.dirty = dirty && !dead;
         if (dead) a.grave(c, px);
         else {
             a.u = px / 100f;
