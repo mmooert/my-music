@@ -6237,7 +6237,6 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(sub);
         String[][] games = {
                 {"music", "Guess the Song", "Hear a short clip of one of your songs and pick the right title.", "guess"},
-                {"games", "Snake", "Swipe to steer, eat the dots and don't hit yourself.", "snake"},
                 {"grid", "Memory Match", "Flip the cards and find all the pairs in as few moves as you can.", "memory"},
                 {"chess", "Chess", "Play a friend on another phone, over the internet, or on this phone.", "chess"},
                 {"pet", "My pet", "Feed your pet and play with it every day to keep your streak.", "pet"},
@@ -6301,7 +6300,6 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(top);
         content.addView(box);
         if (which.equals("guess")) guessGame(box, score);
-        else if (which.equals("snake")) snakeGame(box, score);
         else if (which.equals("chess")) chessGame(box, score);
         else memoryGame(box, score);
         updateNav();
@@ -6329,24 +6327,29 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         TextView title = label("Guess the Song", t.ink, 22, true);
         TextView info = label("", t.mute, 14, false);
         RecordView disc = new RecordView(this);
-        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(130), dp(130));
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(96), dp(96));
         dl.gravity = Gravity.CENTER_HORIZONTAL;
-        dl.setMargins(0, dp(14), 0, dp(14));
+        dl.setMargins(0, dp(8), 0, dp(10));
+        // the four answers in a 2 x 2 grid that shares the space left on screen, so nothing needs scrolling
         LinearLayout options = new LinearLayout(this);
         options.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout[] rows = new LinearLayout[2];
+        for (int r = 0; r < 2; r++) {
+            rows[r] = new LinearLayout(this);
+            LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, 0, 1f);
+            rl.setMargins(0, 0, 0, dp(8));
+            options.addView(rows[r], rl);
+        }
         Button nextBtn = pill("Next ›", true);
         LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(-1, dp(48));
-        nl.setMargins(0, dp(6), 0, 0);
+        nl.setMargins(0, dp(2), 0, 0);
         box.addView(title);
         box.addView(info);
         box.addView(disc, dl);
-        ScrollView sv = new ScrollView(this);
-        LinearLayout inner = new LinearLayout(this);
-        inner.setOrientation(LinearLayout.VERTICAL);
-        inner.addView(options);
-        inner.addView(nextBtn, nl);
-        sv.addView(inner);
-        box.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+        LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(-1, 0, 1f);
+        box.addView(options, ol);
+        box.addView(nextBtn, nl);
+        final List<Button> optButtons = new ArrayList<>();
 
         Runnable release = () -> {
             if (stopClip[0] != null) handler.removeCallbacks(stopClip[0]);
@@ -6358,13 +6361,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         final Runnable[] startRound = new Runnable[1];
         startRound[0] = () -> {
             release.run();
-            options.removeAllViews();
-            nextBtn.setVisibility(View.GONE);
+            rows[0].removeAllViews(); rows[1].removeAllViews(); optButtons.clear();
+            options.setVisibility(View.VISIBLE);
+            nextBtn.setVisibility(View.INVISIBLE);
             if (round[0] >= ROUNDS) {
                 saveBest("guess", score[0], false);
                 title.setText("You got " + score[0] + " / " + ROUNDS + "!");
                 info.setText(score[0] >= 8 ? "You really know your music." : score[0] >= 5 ? "Nice ears!" : "Keep listening and try again.");
                 disc.setArt(null);
+                options.setVisibility(View.INVISIBLE);
                 nextBtn.setText("Play again");
                 nextBtn.setVisibility(View.VISIBLE);
                 nextBtn.setOnClickListener(v -> { round[0] = 0; score[0] = 0; title.setText("Guess the Song"); startRound[0].run(); });
@@ -6401,22 +6406,27 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 b.setAllCaps(false);
                 b.setText(c.title + (c.artist.equals("Unknown artist") ? "" : "\n" + c.artist));
                 b.setTextColor(t.ink);
-                b.setTextSize(15);
-                b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-                b.setPadding(dp(16), dp(10), dp(16), dp(10));
+                b.setTextSize(14);
+                b.setMaxLines(4);
+                b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                b.setGravity(Gravity.CENTER);
+                b.setPadding(dp(10), dp(6), dp(10), dp(6));
+                b.setMinHeight(0); b.setMinimumHeight(0);
                 b.setStateListAnimator(null);
                 b.setBackground(round(t.card, 16));
-                LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
-                bl.setMargins(0, 0, 0, dp(8));
-                options.addView(b, bl);
+                int idx = optButtons.size();
+                LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(0, -1, 1f);
+                if (idx % 2 == 0) bl.setMargins(0, 0, dp(4), 0); else bl.setMargins(dp(4), 0, 0, 0);
+                rows[idx / 2].addView(b, bl);
+                optButtons.add(b);
                 b.setOnClickListener(v -> {
                     if (nextBtn.getVisibility() == View.VISIBLE) return;
                     boolean right = c == answer;
                     if (right) score[0]++;
                     scoreView.setText("Score " + score[0]);
                     info.setText(right ? "Correct! ✓" : "Not quite. It was \"" + answer.title + "\"");
-                    for (int k = 0; k < options.getChildCount(); k++) {
-                        Button ob = (Button) options.getChildAt(k);
+                    for (int k = 0; k < optButtons.size(); k++) {
+                        Button ob = optButtons.get(k);
                         Song os = choices.get(k);
                         if (os == answer) { ob.setBackground(round(withAlpha(Color.parseColor("#2ED47A"), 90), 16)); }
                         else if (ob == b) { ob.setBackground(round(withAlpha(Color.parseColor("#FF4F4F"), 90), 16)); }
@@ -6429,25 +6439,6 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             }
         };
         startRound[0].run();
-    }
-
-    // Snake
-    void snakeGame(LinearLayout box, TextView scoreView) {
-        box.addView(label("Snake", t.ink, 22, true));
-        TextView info = label("Swipe on the board to steer.", t.mute, 14, false);
-        info.setPadding(0, 0, 0, dp(10));
-        box.addView(info);
-        int best = Math.max(0, prefs.getInt("best_snake", 0));
-        scoreView.setText("Best " + best);
-        SnakeView sv = new SnakeView(this, t.card, withAlpha(t.ink, t.light ? 10 : 14), t.acc2, t.acc,
-                t.light ? Color.parseColor("#E0A400") : Color.parseColor("#FFD54F"), t.ink,
-                (score, over) -> {
-                    scoreView.setText("Score " + score);
-                    if (over) { saveBest("snake", score, false); info.setText("Best: " + Math.max(score, prefs.getInt("best_snake", 0))); }
-                });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1f);
-        box.addView(sv, lp);
-        gameCleanup = sv::stop;
     }
 
     // Memory Match
