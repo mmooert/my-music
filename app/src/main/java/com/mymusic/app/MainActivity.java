@@ -6362,18 +6362,14 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout titles = new LinearLayout(this);
-        titles.setOrientation(LinearLayout.VERTICAL);
-        titles.addView(label(greeting(), t.mute, 13, false));
-        TextView appTitle = label(prefs.getString("app_name", "My Music"), t.ink, 28, true);
-        appTitle.setSingleLine(true);
-        appTitle.setEllipsize(TextUtils.TruncateAt.END);
-        titles.addView(appTitle);
-        // tap the name to open your Wrapped
-        titles.setContentDescription("Open your Wrapped");
-        titles.setOnClickListener(v -> new Wrapped(this).show());
-        bounce(titles);
-        top.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
+        // Albums button where the greeting and app name used to be
+        Button albumsBtn = pill(icText(R.drawable.ic_library, "Albums"), false);
+        albumsBtn.setContentDescription("Albums");
+        albumsBtn.setTextSize(15);
+        albumsBtn.setOnClickListener(v -> setMode(ALBUMS));
+        LinearLayout.LayoutParams abl = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        abl.setMargins(0, 0, dp(6), 0);
+        top.addView(albumsBtn, abl);
         Button layoutBtn = pill(ic(grid ? R.drawable.ic_list : R.drawable.ic_grid), false);
         layoutBtn.setContentDescription(grid ? "List view" : "Grid view");
         Button themeBtn = pill(ic(R.drawable.ic_palette), false);
@@ -6556,8 +6552,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     View buildNav() {
         nav = new LinearLayout(this);
         nav.setBackgroundColor(t.card);
-        String[] tabs = {"Songs", "Albums", "Favorites", "Games", "Convert"};
-        int[] tabIcons = {R.drawable.ic_music, R.drawable.ic_library, R.drawable.n_heart_on, R.drawable.ic_games, R.drawable.ic_download};
+        String[] tabs = {"Songs", "Wrapped", "Favorites", "Games", "Convert"};
+        int[] tabIcons = {R.drawable.ic_music, R.drawable.ic_auto, R.drawable.n_heart_on, R.drawable.ic_games, R.drawable.ic_download};
         for (int i = 0; i < tabs.length; i++) {
             final int m = i;
             LinearLayout tab = new LinearLayout(this);
@@ -6567,6 +6563,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             tab.addView(label(tabs[i], t.mute, 11, false));
             for (int k = 0; k < 2; k++) ((TextView) tab.getChildAt(k)).setGravity(Gravity.CENTER);
             if (m == 4) tab.setOnClickListener(v -> { pop(tab.getChildAt(0)); showConvert(null, false); });
+            else if (m == 1) tab.setOnClickListener(v -> { pop(tab.getChildAt(0)); new Wrapped(this).show(); });
             else tab.setOnClickListener(v -> { if (m != mode) pop(tab.getChildAt(0)); setMode(m); });
             bounce(tab);
             nav.addView(tab, new LinearLayout.LayoutParams(0, -1, 1f));
@@ -6576,7 +6573,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     void updateNav() {
         if (nav == null) return;
-        int active = mode == ALBUM ? ALBUMS : mode == GAME ? GAMES : mode == RECENT ? SONGS : mode;
+        int active = mode == ALBUM || mode == ALBUMS ? -1 : mode == GAME ? GAMES : mode == RECENT ? SONGS : mode;
         for (int i = 0; i < nav.getChildCount(); i++) {
             LinearLayout tab = (LinearLayout) nav.getChildAt(i);
             int col = i == active ? t.acc : t.mute;
