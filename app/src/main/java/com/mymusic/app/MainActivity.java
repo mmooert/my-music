@@ -2083,9 +2083,155 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         refresh();
     }
 
-    AlertDialog.Builder dialog() {
-        return new AlertDialog.Builder(this, t.light ? android.R.style.Theme_Material_Light_Dialog_Alert
-                : android.R.style.Theme_Material_Dialog_Alert);
+    /** Every pop-up in the app: a rounded card in the theme's colours instead of the grey system box. */
+    Pop dialog() { return new Pop(); }
+
+    class Pop {
+        CharSequence title, message;
+        CharSequence[] items;
+        int checked = -1;
+        boolean single = false, cancelable = true;
+        android.content.DialogInterface.OnClickListener itemClick, posClick, negClick, neuClick;
+        CharSequence pos, neg, neu;
+        View view;
+        android.content.DialogInterface.OnDismissListener onDismiss;
+
+        Pop setTitle(CharSequence s) { title = s; return this; }
+        Pop setMessage(CharSequence s) { message = s; return this; }
+        Pop setView(View v) { view = v; return this; }
+        Pop setCancelable(boolean c) { cancelable = c; return this; }
+        Pop setItems(CharSequence[] it, android.content.DialogInterface.OnClickListener l) { items = it; itemClick = l; single = false; return this; }
+        Pop setSingleChoiceItems(CharSequence[] it, int sel, android.content.DialogInterface.OnClickListener l) { items = it; checked = sel; itemClick = l; single = true; return this; }
+        Pop setPositiveButton(CharSequence s, android.content.DialogInterface.OnClickListener l) { pos = s; posClick = l; return this; }
+        Pop setNegativeButton(CharSequence s, android.content.DialogInterface.OnClickListener l) { neg = s; negClick = l; return this; }
+        Pop setNeutralButton(CharSequence s, android.content.DialogInterface.OnClickListener l) { neu = s; neuClick = l; return this; }
+        Pop setOnDismissListener(android.content.DialogInterface.OnDismissListener l) { onDismiss = l; return this; }
+
+        AlertDialog show() {
+            AlertDialog d = create();
+            d.show();
+            if (d.getWindow() != null) {
+                d.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                d.getWindow().setDimAmount(0.55f);
+            }
+            return d;
+        }
+
+        AlertDialog create() {
+            FrameLayout frame = new FrameLayout(MainActivity.this);
+            AlertDialog d = new AlertDialog.Builder(MainActivity.this, t.light ? android.R.style.Theme_Material_Light_Dialog_Alert
+                    : android.R.style.Theme_Material_Dialog_Alert).setView(frame).create();
+            d.setCancelable(cancelable);
+            d.setCanceledOnTouchOutside(cancelable);
+            if (onDismiss != null) d.setOnDismissListener(onDismiss);
+
+            LinearLayout card = new LinearLayout(MainActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(20), dp(20), dp(20), dp(14));
+            GradientDrawable bg = round(t.card, 26);
+            bg.setStroke(dp(1), withAlpha(t.ink, t.light ? 25 : 30));
+            card.setBackground(bg);
+            card.setElevation(dp(12));
+
+            if (title != null) {
+                TextView tv = label(title, t.ink, 19, true);
+                tv.setPadding(dp(2), 0, dp(2), dp(message != null || items != null ? 8 : 4));
+                card.addView(tv);
+            }
+            if (message != null) {
+                TextView m = label(message, withAlpha(t.ink, 200), 15, false);
+                m.setLineSpacing(dp(3), 1f);
+                m.setPadding(dp(2), 0, dp(2), dp(6));
+                ScrollView ms = new ScrollView(MainActivity.this);
+                ms.addView(m);
+                card.addView(ms, new LinearLayout.LayoutParams(-1, -2, 1f));
+            }
+            if (items != null) {
+                LinearLayout list = new LinearLayout(MainActivity.this);
+                list.setOrientation(LinearLayout.VERTICAL);
+                for (int i = 0; i < items.length; i++) {
+                    final int idx = i;
+                    boolean on = single && i == checked;
+                    LinearLayout row = new LinearLayout(MainActivity.this);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(14), dp(13), dp(12), dp(13));
+                    android.graphics.drawable.StateListDrawable sl = new android.graphics.drawable.StateListDrawable();
+                    sl.addState(new int[]{android.R.attr.state_pressed}, round(withAlpha(t.acc, 70), 16));
+                    sl.addState(new int[]{}, round(on ? withAlpha(t.acc, 40) : withAlpha(t.ink, 10), 16));
+                    row.setBackground(sl);
+                    TextView tv = label(items[i], on ? t.acc : t.ink, 16, on);
+                    row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+                    if (single) row.addView(label(on ? ic(R.drawable.ic_check) : "", t.acc, 18, true));
+                    row.setOnClickListener(v -> {
+                        if (itemClick != null) itemClick.onClick(d, idx);
+                        if (!single) d.dismiss();
+                    });
+                    bounce(row);
+                    LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+                    rl.setMargins(0, dp(3), 0, dp(3));
+                    list.addView(row, rl);
+                }
+                ScrollView sv = new ScrollView(MainActivity.this);
+                sv.addView(list);
+                card.addView(sv, new LinearLayout.LayoutParams(-1, -2, 1f));
+            }
+            if (view != null) {
+                if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
+                themeInputs(view);
+                card.addView(view, new LinearLayout.LayoutParams(-1, -2));
+            }
+            if (pos != null || neg != null || neu != null) {
+                LinearLayout btns = new LinearLayout(MainActivity.this);
+                btns.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+                btns.setPadding(0, dp(14), 0, 0);
+                if (neu != null) {
+                    TextView n = label(neu, t.acc, 14, true);
+                    n.setPadding(dp(6), dp(10), dp(10), dp(10));
+                    n.setOnClickListener(v -> { if (neuClick != null) neuClick.onClick(d, android.content.DialogInterface.BUTTON_NEUTRAL); d.dismiss(); });
+                    btns.addView(n);
+                    View gap = new View(MainActivity.this);
+                    btns.addView(gap, new LinearLayout.LayoutParams(0, 1, 1f));
+                }
+                if (neg != null) {
+                    Button b = pill(neg, false);
+                    b.setBackground(round(withAlpha(t.ink, 18), 20));
+                    b.setOnClickListener(v -> { if (negClick != null) negClick.onClick(d, android.content.DialogInterface.BUTTON_NEGATIVE); d.dismiss(); });
+                    btns.addView(b);
+                }
+                if (pos != null) {
+                    Button b = pill(pos, true);
+                    b.setOnClickListener(v -> { if (posClick != null) posClick.onClick(d, android.content.DialogInterface.BUTTON_POSITIVE); d.dismiss(); });
+                    btns.addView(b);
+                }
+                card.addView(btns);
+            }
+            FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-1, -2);
+            frame.addView(card, cl);
+            // keep long lists from filling the whole screen
+            frame.post(() -> {
+                int max = (int) (getResources().getDisplayMetrics().heightPixels * 0.78f);
+                if (card.getHeight() > max) { cl.height = max; card.setLayoutParams(cl); }
+            });
+            if (fx()) {
+                card.setScaleX(0.88f); card.setScaleY(0.88f); card.setAlpha(0f);
+                card.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220)
+                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.6f)).start();
+            }
+            return d;
+        }
+    }
+
+    /** Text boxes and tick boxes inside pop-ups use the theme's colours. */
+    void themeInputs(View v) {
+        if (v instanceof EditText) {
+            EditText e = (EditText) v;
+            e.setTextColor(t.ink);
+            e.setHintTextColor(t.mute);
+            e.setBackgroundTintList(android.content.res.ColorStateList.valueOf(t.acc));
+        } else if (v instanceof android.widget.CompoundButton) {
+            ((android.widget.CompoundButton) v).setButtonTintList(android.content.res.ColorStateList.valueOf(t.acc));
+        }
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) themeInputs(((ViewGroup) v).getChildAt(i));
     }
 
     void songMenu(Song s) {
