@@ -6608,7 +6608,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             });
             listView.setOnItemLongClickListener((parent, view, pos, id) -> { songMenu(shown.get(pos)); return true; });
             homeBox = null;
-            if (false) {
+            if (m == SONGS) {
                 LinearLayout wrap = new LinearLayout(this);
                 wrap.setOrientation(LinearLayout.VERTICAL);
                 boolean home = prefs.getBoolean("home_view", true);
