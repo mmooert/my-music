@@ -866,6 +866,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
     }
 
+    boolean orgMakeAlbums = true;
+
+    /** Shows the songs that would be sorted: tick the ones you want, tap a style to change it. */
     void showOrganize() {
         planOrganize(true);
         if (orgSongs.isEmpty()) {
@@ -873,19 +876,104 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     .setPositiveButton("OK", null).show();
             return;
         }
-        TreeMap<String, Integer> counts = new TreeMap<>();
-        StringBuilder list = new StringBuilder();
-        for (int i = 0; i < orgSongs.size(); i++) {
-            Integer n = counts.get(orgStyles.get(i)); counts.put(orgStyles.get(i), n == null ? 1 : n + 1);
-            if (i < 40) list.append("• ").append(orgSongs.get(i).title).append("  →  ").append(orgStyles.get(i)).append('\n');
+        final List<Song> songs = new ArrayList<>(orgSongs);
+        final List<String> styles = new ArrayList<>(orgStyles);
+        final boolean[] pick = new boolean[songs.size()];
+        java.util.Arrays.fill(pick, true);
+        final AlertDialog[] dlg = new AlertDialog[1];
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(18), dp(18), dp(10));
+        box.setBackground(round(t.card, 24));
+        TextView title = label("", t.ink, 20, true);
+        box.addView(title);
+        TextView sub = label("Tick the songs to sort. Tap a style to change where a song goes. They move into "
+                + songRootName() + ", in the folder for their style.", t.mute, 13, false);
+        sub.setPadding(0, dp(2), 0, dp(6));
+        box.addView(sub);
+        android.content.res.ColorStateList tint = android.content.res.ColorStateList.valueOf(t.acc);
+        LinearLayout tools = new LinearLayout(this);
+        Button allBtn = pill("Select all", false), noneBtn = pill("Select none", false);
+        tools.addView(allBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
+        LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        nl.setMargins(dp(8), 0, 0, 0);
+        tools.addView(noneBtn, nl);
+        box.addView(tools);
+        android.widget.CheckBox albums = new android.widget.CheckBox(this);
+        albums.setText("Also make an album for each style");
+        albums.setTextColor(t.ink);
+        albums.setButtonTintList(tint);
+        albums.setChecked(prefs.getBoolean("org_albums", true));
+        box.addView(albums);
+
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        final List<android.widget.CheckBox> boxes = new ArrayList<>();
+        final Button go = pill("", true);
+        Runnable count = () -> {
+            int n = 0; for (boolean b : pick) if (b) n++;
+            title.setText("Sort songs (" + n + " of " + songs.size() + ")");
+            go.setText(n == 0 ? "Pick some songs" : "Sort " + n);
+            go.setEnabled(n > 0);
+        };
+        for (int i = 0; i < songs.size(); i++) {
+            final int idx = i;
+            Song so = songs.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            android.widget.CheckBox cb = new android.widget.CheckBox(this);
+            cb.setChecked(true);
+            cb.setButtonTintList(tint);
+            cb.setText(so.title);
+            cb.setTextColor(t.ink);
+            cb.setTextSize(14);
+            cb.setMaxLines(2);
+            cb.setEllipsize(TextUtils.TruncateAt.END);
+            cb.setOnCheckedChangeListener((v, on) -> { pick[idx] = on; count.run(); });
+            boxes.add(cb);
+            row.addView(cb, new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView st = label(styles.get(i), t.acc, 12, true);
+            st.setPadding(dp(10), dp(6), dp(10), dp(6));
+            st.setBackground(round(withAlpha(t.acc, 30), 12));
+            st.setMaxWidth(dp(130));
+            st.setSingleLine(true);
+            st.setEllipsize(TextUtils.TruncateAt.END);
+            st.setOnClickListener(v -> dialog().setTitle("Where does \"" + so.title + "\" go?")
+                    .setItems(STYLES, (d, w) -> { styles.set(idx, STYLES[w]); st.setText(STYLES[w]); }).show());
+            row.addView(st);
+            list.addView(row, new LinearLayout.LayoutParams(-1, -2));
         }
-        if (orgSongs.size() > 40) list.append("…and ").append(orgSongs.size() - 40).append(" more\n");
-        StringBuilder head = new StringBuilder();
-        for (Map.Entry<String, Integer> e : counts.entrySet()) head.append(e.getKey()).append(": ").append(e.getValue()).append('\n');
-        dialog().setTitle("Sort " + orgSongs.size() + " song" + (orgSongs.size() == 1 ? "" : "s") + "?")
-                .setMessage(head + "\n" + list + "\nThey get moved into " + songRootName() + ", in the folder for their style. Android will ask you to allow it.")
-                .setPositiveButton("Sort them", (d, w) -> startOrganize())
-                .setNegativeButton("Not now", null).show();
+        allBtn.setOnClickListener(v -> { for (android.widget.CheckBox c : boxes) c.setChecked(true); });
+        noneBtn.setOnClickListener(v -> { for (android.widget.CheckBox c : boxes) c.setChecked(false); });
+        ScrollView sc = new ScrollView(this);
+        sc.addView(list);
+        box.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setPadding(0, dp(10), 0, 0);
+        Button cancel = pill("Not now", false);
+        cancel.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); });
+        btns.addView(cancel, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        gl.setMargins(dp(8), 0, 0, 0);
+        btns.addView(go, gl);
+        box.addView(btns);
+        count.run();
+        go.setOnClickListener(v -> {
+            orgSongs.clear(); orgStyles.clear();
+            for (int i = 0; i < songs.size(); i++) if (pick[i]) { orgSongs.add(songs.get(i)); orgStyles.add(styles.get(i)); }
+            if (orgSongs.isEmpty()) return;
+            orgMakeAlbums = albums.isChecked();
+            prefs.edit().putBoolean("org_albums", orgMakeAlbums).apply();
+            if (dlg[0] != null) dlg[0].dismiss();
+            startOrganize();
+        });
+        FrameLayout frame = new FrameLayout(this);
+        frame.addView(box, new FrameLayout.LayoutParams(-1, (int) (getResources().getDisplayMetrics().heightPixels * 0.82f)));
+        dlg[0] = new AlertDialog.Builder(this).setView(frame).create();
+        dlg[0].show();
+        if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
     }
 
     void startOrganize() {
@@ -904,15 +992,28 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     void finishOrganize() {
-        int moved = 0;
+        int moved = 0, added = 0;
         for (int i = 0; i < orgSongs.size(); i++) {
+            Song so = orgSongs.get(i);
+            String style = orgStyles.get(i);
+            boolean ok = false;
             try {
                 android.content.ContentValues v = new android.content.ContentValues();
-                v.put(MediaStore.Audio.Media.RELATIVE_PATH, ORG_ROOT + orgStyles.get(i) + "/");
-                if (getContentResolver().update(orgSongs.get(i).uri, v, null, null) > 0) moved++;
+                v.put(MediaStore.Audio.Media.RELATIVE_PATH, ORG_ROOT + style + "/");
+                ok = getContentResolver().update(so.uri, v, null, null) > 0;
             } catch (Exception ignored) { }
+            if (ok) moved++;
+            // one album of your own per style (the song keeps its id when it moves)
+            if (ok && orgMakeAlbums && !style.equals("Not sure")) {
+                Album a = null;
+                for (Album x : userAlbums) if (x.name.equalsIgnoreCase(style)) { a = x; break; }
+                if (a == null) { a = new Album(style, true); userAlbums.add(a); }
+                if (!a.ids.contains(so.id)) { a.ids.add(so.id); added++; }
+            }
         }
-        android.widget.Toast.makeText(this, "Sorted " + moved + " song" + (moved == 1 ? "" : "s"), android.widget.Toast.LENGTH_LONG).show();
+        if (added > 0) saveAlbums();
+        android.widget.Toast.makeText(this, "Sorted " + moved + " song" + (moved == 1 ? "" : "s")
+                + (added > 0 ? " and added them to your style albums" : ""), android.widget.Toast.LENGTH_LONG).show();
         orgSongs.clear(); orgStyles.clear();
         loadSongs();
     }
@@ -2992,6 +3093,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     .setNegativeButton("Cancel", null).show();
             return;
         }
+        // save everything first (albums, favorites, names, covers…), just in case
+        if (backupTree() != null) { backupNow(true); toast("Backed up first ✓"); }
+        else writeLocalBackup();
         try {
             File old = new File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS), "MyMusic-update.apk");
             if (old.exists()) old.delete();
@@ -3035,6 +3139,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     // ---------- backup & restore ----------
     void writeBackup(Uri dest) { writeBackup(dest, false); }
+
+    /** No backup folder set up: keep a copy inside the app (updates keep it). */
+    void writeLocalBackup() {
+        try {
+            File f = new File(getFilesDir(), "backup-before-update.json");
+            if (!f.exists()) f.createNewFile();
+            writeBackup(Uri.fromFile(f), true);
+        } catch (Exception ignored) { }
+    }
 
     void writeBackup(Uri dest, boolean quiet) {
         pool.execute(() -> {
