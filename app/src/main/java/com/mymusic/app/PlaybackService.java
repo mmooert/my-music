@@ -20,6 +20,7 @@ public class PlaybackService extends Service {
         void next();
         void prev();
         void toggleRepeat();
+        void cycleMode();
         void toggleFavCurrent();
     }
 
@@ -71,7 +72,7 @@ public class PlaybackService extends Service {
             case TOGGLE: if (ctl != null) ctl.toggle(); break;
             case NEXT: if (ctl != null) ctl.next(); break;
             case PREV: if (ctl != null) ctl.prev(); break;
-            case REPEAT: if (ctl != null) ctl.toggleRepeat(); break;
+            case REPEAT: if (ctl != null) ctl.cycleMode(); break;
             case FAV: if (ctl != null) ctl.toggleFavCurrent(); break;
             case HIDE: stopSelf(); return START_NOT_STICKY;
             default: show(); break;

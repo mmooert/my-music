@@ -1090,6 +1090,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             }
         }
         if (added > 0) saveAlbums();
+        if (moved > 0) confetti();
         android.widget.Toast.makeText(this, "Sorted " + moved + " song" + (moved == 1 ? "" : "s")
                 + (added > 0 ? " and added them to your style albums" : ""), android.widget.Toast.LENGTH_LONG).show();
         orgSongs.clear(); orgStyles.clear();
@@ -1934,7 +1935,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             @Override public void onSeekTo(long pos) { if (player != null) { player.seekTo((int) pos); updateSession(); } }
             @Override public void onStop() { if (isPlaying()) toggle(); }
             @Override public void onCustomAction(String action, Bundle extras) {
-                if ("repeat".equals(action)) toggleRepeat();
+                if ("repeat".equals(action)) cycleMode();
                 else if ("fav".equals(action)) toggleFavCurrent();
             }
         });
@@ -1996,9 +1997,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                         | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO)
-                .addCustomAction(new PlaybackState.CustomAction.Builder("repeat",
-                        repeat ? "Repeat this song: on" : "Repeat this song: off",
-                        repeat ? R.drawable.n_repeat_one : R.drawable.n_repeat).build())
+                .addCustomAction(new PlaybackState.CustomAction.Builder("repeat", modeName(), modeIcon()).build())
                 .addCustomAction(new PlaybackState.CustomAction.Builder("fav",
                         fav ? "Remove from favorites" : "Add to favorites",
                         fav ? R.drawable.n_heart_on : R.drawable.n_heart).build())
@@ -2016,7 +2015,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 .setOngoing(playing)
                 .setShowWhen(false)
                 .setColor(t.acc)
-                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, repeat ? R.drawable.n_repeat_one : R.drawable.n_repeat), "Repeat", svc(PlaybackService.REPEAT, 4)).build())
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, modeIcon()), "Repeat / shuffle", svc(PlaybackService.REPEAT, 4)).build())
                 .addAction(new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_media_previous), "Previous", svc(PlaybackService.PREV, 1)).build())
                 .addAction(new Notification.Action.Builder(Icon.createWithResource(this, playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play), playing ? "Pause" : "Play", svc(PlaybackService.TOGGLE, 2)).build())
                 .addAction(new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_media_next), "Next", svc(PlaybackService.NEXT, 3)).build())
@@ -2026,6 +2025,19 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         controlsShown = true;
         PlaybackService.update(this, b.build(), playing);
     }
+
+    /** Notification button: loop the list → repeat this song → shuffle → loop… */
+    public void cycleMode() {
+        if (!repeat && !shuffle) { repeat = true; }
+        else if (repeat) { repeat = false; setShuffle(true); }
+        else { setShuffle(false); }
+        prefs.edit().putBoolean("repeat", repeat).apply();
+        refresh();
+        toast(repeat ? "Repeat this song" : shuffle ? "Shuffle" : "Play all in order");
+    }
+
+    int modeIcon() { return repeat ? R.drawable.n_repeat_one : shuffle ? R.drawable.ic_shuffle : R.drawable.n_repeat; }
+    String modeName() { return repeat ? "Repeat this song (tap: shuffle)" : shuffle ? "Shuffle (tap: play in order)" : "Play in order (tap: repeat this song)"; }
 
     public void toggleRepeat() {
         repeat = !repeat;
@@ -2139,6 +2151,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         v.setGravity(Gravity.CENTER);
         v.setOnClickListener(x -> act.run());
         v.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(46)));
+        bounce(v);
         return v;
     }
 
@@ -2207,6 +2220,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         npLyricsBox.setOnClickListener(v -> { npLyrics = false; refreshNowPlaying(); });
         npLyricsText.setOnClickListener(v -> { npLyrics = false; refreshNowPlaying(); });
         stageBox.addView(npLyricsBox, new FrameLayout.LayoutParams(-1, -1));
+        if (!pet().equals("off")) {
+            PetView pv = new PetView(this, pet());
+            FrameLayout.LayoutParams pl0 = new FrameLayout.LayoutParams(dp(84), dp(84), Gravity.BOTTOM | Gravity.START);
+            pl0.setMargins(dp(2), 0, 0, dp(2));
+            stageBox.addView(pv, pl0);
+        }
         npStage.setOnClickListener(v -> { if (hasLyrics()) { npLyrics = true; refreshNowPlaying(); } });
         col.addView(stageBox, new LinearLayout.LayoutParams(-1, 0, 1f));
 
@@ -2240,7 +2259,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         tRow.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
         npHeart = label(ic(R.drawable.n_heart), t.ink, 26, false);
         npHeart.setGravity(Gravity.CENTER);
-        npHeart.setOnClickListener(v -> toggleFavCurrent());
+        npHeart.setOnClickListener(v -> { toggleFavCurrent(); Song c0 = cur(); if (c0 != null && favs.contains(c0.id)) heartBurst(v, npTint != 0 ? npTint : t.acc); else pop(v); });
         tRow.addView(npHeart, new LinearLayout.LayoutParams(dp(52), dp(52)));
         panel.addView(tRow);
 
@@ -2333,6 +2352,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         npHeart.setText(ic(f ? R.drawable.n_heart_on : R.drawable.n_heart));
         npHeart.setTextColor(f ? t.acc : t.ink);
         npPlay.setText(ic(playing ? R.drawable.ic_pause : R.drawable.ic_play));
+        pulse(npPlay, playing);
         npRep.setText(ic(repeat ? R.drawable.n_repeat_one : R.drawable.n_repeat));
         npRep.setTextColor(repeat ? t.acc : t.ink);
         npShuf.setTextColor(shuffle ? t.acc : t.mute);
@@ -2347,6 +2367,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         npStage.setVisibility(npLyrics ? View.INVISIBLE : View.VISIBLE);
         npStage.setSpinning(playing && npDisk());
         if (s.id != npSongId) {
+            if (npSongId != -1 && fx()) {
+                npTitle.setTranslationX(dp(60)); npTitle.setAlpha(0f);
+                npTitle.animate().translationX(0).alpha(1f).setDuration(350).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+                npStage.setScaleX(0.85f); npStage.setScaleY(0.85f);
+                npStage.animate().scaleX(1f).scaleY(1f).setDuration(450).setInterpolator(new android.view.animation.OvershootInterpolator(2f)).start();
+            }
             npSongId = s.id;
             final long sid = s.id;
             npStage.setArt(null);
@@ -2548,6 +2574,19 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 i -> style[0] = i == 0 ? "disk" : "picture"));
         box.addView(label("Disk spins while the song plays. Picture shows the song's cover.", t.mute, 12, false));
 
+        box.addView(section("Dancing animal"));
+        final String[] petPick = {pet()};
+        box.addView(choiceRow(new CharSequence[]{"Off", "Cat", "Dog", "Frog", "Penguin"}, () -> {
+            for (int i = 0; i < PETS.length; i++) if (PETS[i].equals(petPick[0])) return i;
+            return 1;
+        }, i -> petPick[0] = PETS[i]));
+        box.addView(label("It dances while music plays and sleeps when you pause. Tap it to make it jump.", t.mute, 12, false));
+        android.widget.CheckBox fxBox = new android.widget.CheckBox(this);
+        fxBox.setText("Game-style animations (bounces, hearts, confetti)");
+        fxBox.setTextColor(t.ink);
+        fxBox.setButtonTintList(android.content.res.ColorStateList.valueOf(t.acc));
+        fxBox.setChecked(fx());
+        box.addView(fxBox);
         box.addView(section("Cover size"));
         final boolean[] big = {prefs.getBoolean("np_big", false)};
         box.addView(choiceRow(new String[]{"Normal", "Big"}, () -> big[0] ? 1 : 0, i -> big[0] = i == 1));
@@ -2584,6 +2623,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(done, dpm);
         done.setOnClickListener(v -> {
             if (dlg[0] != null) dlg[0].dismiss();
+            boolean petChanged = !petPick[0].equals(pet());
+            prefs.edit().putString("pet", petPick[0]).putBoolean("fx", fxBox.isChecked()).apply();
+            if (petChanged) { buildUi(); }
             prefs.edit().putString("np_style", style[0]).putBoolean("np_big", big[0])
                     .putInt("np_shade", dim.getProgress()).putString("np_bg", bg[0]).apply();
             if (bg[0].equals("picture") && prefs.getString("np_pic", null) == null) { pickMedia(PICK_NP_PIC, "image/*"); return; }
@@ -3104,6 +3146,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     convDone++;
                     if (convLine.isEmpty()) {
                         toast(convDone > 1 ? "All done: " + convDone + " songs saved ✓" : "Saved \"" + r.title + "\" ✓");
+                        confetti();
                         convDone = 0;
                     }
                     loadSongs();
@@ -3871,8 +3914,297 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 refreshList();
                 refresh();
                 toast("Added covers & creators to " + ss.size() + " song" + (ss.size() == 1 ? "" : "s") + " ✓");
+                confetti();
             });
         });
+    }
+
+
+    // ---------- game-style animations ----------
+    boolean fx() { return prefs.getBoolean("fx", true); }
+
+    /** Buttons squish when pressed and spring back. */
+    void bounce(View v) {
+        v.setOnTouchListener((x, e) -> {
+            if (!fx()) return false;
+            int a = e.getActionMasked();
+            if (a == android.view.MotionEvent.ACTION_DOWN)
+                x.animate().scaleX(0.86f).scaleY(0.86f).setDuration(70).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+            else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL)
+                x.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(new android.view.animation.OvershootInterpolator(4f)).start();
+            return false;
+        });
+    }
+
+    /** The big play button "breathes" while music plays. */
+    void pulse(View v, boolean on) {
+        Object tag = v.getTag();
+        ValueAnimator a = tag instanceof ValueAnimator ? (ValueAnimator) tag : null;
+        if (on && fx()) {
+            if (a == null) {
+                a = ValueAnimator.ofFloat(1f, 1.07f);
+                a.setDuration(480);
+                a.setRepeatMode(ValueAnimator.REVERSE);
+                a.setRepeatCount(ValueAnimator.INFINITE);
+                a.addUpdateListener(x -> { float f = (float) x.getAnimatedValue(); v.setScaleX(f); v.setScaleY(f); });
+                v.setTag(a);
+            }
+            if (!a.isStarted()) a.start();
+        } else if (a != null && a.isStarted()) { a.cancel(); v.setScaleX(1f); v.setScaleY(1f); }
+    }
+
+    /** A quick "pop" (icons that change, new song names…). */
+    void pop(View v) {
+        if (!fx() || v == null) return;
+        v.setScaleX(0.6f); v.setScaleY(0.6f);
+        v.animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(new android.view.animation.OvershootInterpolator(3.5f)).start();
+    }
+
+    /** Hearts fly out of a button, like collecting a bonus in a game. */
+    void heartBurst(View from, int color) {
+        if (!fx() || screen == null || from == null) return;
+        int[] a = new int[2], b = new int[2];
+        from.getLocationInWindow(a);
+        screen.getLocationInWindow(b);
+        float cx = a[0] - b[0] + from.getWidth() / 2f, cy = a[1] - b[1] + from.getHeight() / 2f;
+        for (int i = 0; i < 10; i++) {
+            TextView h = label(ic(R.drawable.n_heart_on), i % 3 == 0 ? Color.WHITE : color, 12 + random.nextInt(10), false);
+            screen.addView(h, new FrameLayout.LayoutParams(-2, -2));
+            h.setX(cx - dp(10)); h.setY(cy - dp(10));
+            double ang = random.nextDouble() * Math.PI * 2;
+            float dist = dp(50 + random.nextInt(60));
+            h.setScaleX(0.3f); h.setScaleY(0.3f);
+            h.animate().translationXBy((float) Math.cos(ang) * dist).translationYBy((float) Math.sin(ang) * dist - dp(30))
+                    .scaleX(1.2f).scaleY(1.2f).rotation(random.nextInt(90) - 45).alpha(0f)
+                    .setDuration(650 + random.nextInt(250)).setInterpolator(new android.view.animation.DecelerateInterpolator())
+                    .withEndAction(() -> screen.removeView(h)).start();
+        }
+        pop(from);
+    }
+
+    /** Confetti rain across the screen (a song saved, songs sorted…). */
+    void confetti() {
+        if (!fx() || screen == null) return;
+        int w = screen.getWidth(), h = screen.getHeight();
+        if (w == 0) return;
+        int[] cols = {t.acc, t.acc2, 0xFFFFD166, 0xFF06D6A0, 0xFFEF476F, 0xFF118AB2, Color.WHITE};
+        for (int i = 0; i < 45; i++) {
+            View c = new View(this);
+            c.setBackground(round(cols[i % cols.length], random.nextBoolean() ? 2 : 6));
+            int cw = dp(6 + random.nextInt(6)), ch = dp(8 + random.nextInt(8));
+            screen.addView(c, new FrameLayout.LayoutParams(cw, ch));
+            c.setX(random.nextInt(Math.max(1, w)));
+            c.setY(-dp(20) - random.nextInt(dp(120)));
+            c.setRotation(random.nextInt(360));
+            c.animate().translationYBy(h + dp(160)).translationXBy(random.nextInt(dp(120)) - dp(60))
+                    .rotationBy(360 + random.nextInt(540)).setStartDelay(random.nextInt(300))
+                    .setDuration(1500 + random.nextInt(900)).setInterpolator(new android.view.animation.AccelerateInterpolator(0.7f))
+                    .withEndAction(() -> screen.removeView(c)).start();
+        }
+    }
+
+    /** New lists slide in row by row. */
+    void animateList(android.widget.AbsListView lv) {
+        if (!fx()) return;
+        android.view.animation.AnimationSet set = new android.view.animation.AnimationSet(true);
+        set.addAnimation(new android.view.animation.AlphaAnimation(0f, 1f));
+        android.view.animation.TranslateAnimation tr = new android.view.animation.TranslateAnimation(0, 0, dp(36), 0);
+        set.addAnimation(tr);
+        set.setDuration(280);
+        set.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        android.view.animation.LayoutAnimationController lac = new android.view.animation.LayoutAnimationController(set, 0.07f);
+        lv.setLayoutAnimation(lac);
+    }
+
+    // ---------- the dancing animal ----------
+    static final String[] PETS = {"off", "cat", "dog", "frog", "penguin"};
+    String pet() { return prefs.getString("pet", "cat"); }
+
+    /** A little animal that dances while music plays and sleeps when it's paused. Tap it to make it jump. */
+    class PetView extends View {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Path path = new Path();
+        String kind;
+        float t0 = 0f, jump = 0f;
+        long blinkAt = 0, startNs = System.nanoTime(), lastNs = 0, jumpNs = 0;
+        ValueAnimator anim;
+
+        PetView(Context c, String kind) {
+            super(c);
+            this.kind = kind;
+            setOnClickListener(v -> {
+                jumpNs = System.nanoTime();
+                if (fx()) heartBurst(this, t.acc);
+            });
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            anim = ValueAnimator.ofFloat(0f, 1f);
+            anim.setDuration(1000);
+            anim.setRepeatCount(ValueAnimator.INFINITE);
+            anim.setInterpolator(new LinearInterpolator());
+            // time-based, so it dances at the same speed on 60 Hz and 120 Hz screens
+            anim.addUpdateListener(a -> {
+                long now = System.nanoTime();
+                t0 = (now - startNs) / 1e9f;
+                jump = jumpNs == 0 ? 0f : Math.max(0f, 1f - (now - jumpNs) / 0.45e9f);
+                invalidate();
+            });
+            if (getWindowVisibility() == VISIBLE) anim.start();
+        }
+
+        @Override protected void onWindowVisibilityChanged(int v) {
+            super.onWindowVisibilityChanged(v);
+            if (anim == null) return;
+            if (v == VISIBLE) { if (!anim.isStarted()) anim.start(); } else anim.cancel(); // no battery use when hidden
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            if (anim != null) anim.cancel();
+            super.onDetachedFromWindow();
+        }
+
+        float u; // one unit = 1/100 of the view
+        float X(float v) { return v * u; }
+
+        void oval(Canvas c, float l, float tp, float r, float b, int col) { p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawOval(X(l), X(tp), X(r), X(b), p); }
+        void circle(Canvas c, float x, float y, float r, int col) { p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawCircle(X(x), X(y), X(r), p); }
+        void line(Canvas c, float x1, float y1, float x2, float y2, float w, int col) {
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(X(w)); p.setStrokeCap(Paint.Cap.ROUND); p.setColor(col);
+            c.drawLine(X(x1), X(y1), X(x2), X(y2), p);
+        }
+        void tri(Canvas c, float x1, float y1, float x2, float y2, float x3, float y3, int col) {
+            path.reset(); path.moveTo(X(x1), X(y1)); path.lineTo(X(x2), X(y2)); path.lineTo(X(x3), X(y3)); path.close();
+            p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawPath(path, p);
+        }
+        void eyes(Canvas c, float lx, float rx, float y, float r, boolean asleep, boolean blink) {
+            if (asleep || blink) {
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(X(2.2f)); p.setStrokeCap(Paint.Cap.ROUND); p.setColor(0xFF2B2B33);
+                c.drawArc(X(lx - r), X(y - r), X(lx + r), X(y + r), 20, 140, false, p);
+                c.drawArc(X(rx - r), X(y - r), X(rx + r), X(y + r), 20, 140, false, p);
+            } else {
+                circle(c, lx, y, r, 0xFF2B2B33); circle(c, rx, y, r, 0xFF2B2B33);
+                circle(c, lx - r * 0.3f, y - r * 0.35f, r * 0.35f, Color.WHITE); circle(c, rx - r * 0.3f, y - r * 0.35f, r * 0.35f, Color.WHITE);
+            }
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            u = Math.min(getWidth(), getHeight()) / 100f;
+            if (u <= 0) return;
+            boolean playing = isPlaying();
+            float beat = (float) Math.abs(Math.sin(t0 * Math.PI * 2.1)); // about 126 bpm
+            float hop = playing ? beat * 9f : 0f;
+            hop += (float) Math.sin(jump * Math.PI) * 22f;
+            float tilt = playing ? (float) Math.sin(t0 * Math.PI * 1.05) * 9f : 0f;
+            long now = System.currentTimeMillis();
+            if (blinkAt == 0 || now > blinkAt + 160) { if (random.nextInt(220) == 0) blinkAt = now; }
+            boolean blink = now - blinkAt < 160;
+            boolean asleep = !playing && jump == 0;
+
+            // shadow
+            oval(c, 24 + hop * 0.3f, 90, 76 - hop * 0.3f, 97, withAlpha(Color.BLACK, 60));
+            c.save();
+            c.translate(0, -X(hop));
+            c.rotate(tilt, X(50), X(85));
+            switch (kind) {
+                case "dog": drawDog(c, playing, asleep, blink, beat); break;
+                case "frog": drawFrog(c, playing, asleep, blink, beat); break;
+                case "penguin": drawPenguin(c, playing, asleep, blink, beat); break;
+                default: drawCat(c, playing, asleep, blink, beat);
+            }
+            c.restore();
+
+            // music notes while dancing, Zzz while asleep
+            p.setStyle(Paint.Style.FILL);
+            p.setTextAlign(Paint.Align.CENTER);
+            if (playing) {
+                float k = (t0 * 0.7f) % 1f;
+                p.setColor(withAlpha(t.acc, (int) (255 * (1 - k))));
+                p.setTextSize(X(18));
+                c.drawText("♪", X(84 + k * 8), X(30 - k * 26), p);
+                float k2 = (t0 * 0.7f + 0.5f) % 1f;
+                p.setColor(withAlpha(t.acc2, (int) (255 * (1 - k2))));
+                c.drawText("♫", X(14 - k2 * 6), X(38 - k2 * 26), p);
+            } else if (asleep) {
+                float k = (t0 * 0.35f) % 1f;
+                p.setColor(withAlpha(t.ink, (int) (200 * (1 - k))));
+                p.setTextSize(X(14 + k * 8));
+                c.drawText("z", X(78 + k * 12), X(34 - k * 24), p);
+            }
+        }
+
+        void drawCat(Canvas c, boolean playing, boolean asleep, boolean blink, float beat) {
+            int fur = 0xFFF4A261, dark = 0xFFD9822B, pink = 0xFFFFB4C2;
+            // tail
+            float wag = playing ? (float) Math.sin(t0 * 9) * 10 : 2;
+            line(c, 70, 82, 88, 62 + wag, 7, dark);
+            oval(c, 26, 58, 74, 94, fur);                       // body
+            oval(c, 36, 70, 64, 92, 0xFFFFE0C2);                // belly
+            tri(c, 26, 34, 32, 8, 46, 26, fur); tri(c, 74, 34, 68, 8, 54, 26, fur);   // ears
+            tri(c, 30, 30, 33, 15, 42, 26, pink); tri(c, 70, 30, 67, 15, 58, 26, pink);
+            circle(c, 50, 40, 26, fur);                         // head
+            eyes(c, 40, 60, 38, 4.2f, asleep, blink);
+            tri(c, 47, 46, 53, 46, 50, 50, pink);               // nose
+            for (int k = -1; k <= 1; k += 2) {                  // whiskers
+                line(c, 50 + k * 8, 48, 50 + k * 26, 45, 1.2f, 0xFF8C5A2B);
+                line(c, 50 + k * 8, 51, 50 + k * 25, 53, 1.2f, 0xFF8C5A2B);
+            }
+            if (playing) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(X(1.8f)); p.setColor(0xFF2B2B33);
+                c.drawArc(X(44), X(46), X(56), X(56), 20, 140, false, p); }
+            float paw = playing ? beat * 8 : 0;
+            oval(c, 30, 84 - paw, 42, 94 - paw, dark); oval(c, 58, 84, 70, 94, dark);
+        }
+
+        void drawDog(Canvas c, boolean playing, boolean asleep, boolean blink, float beat) {
+            int fur = 0xFFC68B59, dark = 0xFF8D5B35, light = 0xFFF1D3B3;
+            float wag = playing ? (float) Math.sin(t0 * 14) * 12 : 0;
+            line(c, 72, 80, 86, 66 + wag, 6, fur);
+            oval(c, 26, 58, 74, 94, fur);
+            oval(c, 38, 70, 62, 92, light);
+            circle(c, 50, 40, 25, fur);
+            float flap = playing ? beat * 10 : 0;
+            c.save(); c.rotate(18 + flap, X(28), X(26)); oval(c, 18, 22, 34, 58, dark); c.restore();   // floppy ears
+            c.save(); c.rotate(-18 - flap, X(72), X(26)); oval(c, 66, 22, 82, 58, dark); c.restore();
+            oval(c, 38, 44, 62, 60, light);                     // snout
+            eyes(c, 40, 60, 36, 4f, asleep, blink);
+            oval(c, 45, 45, 55, 52, 0xFF2B2B33);                // nose
+            if (playing) oval(c, 46, 54, 54, 66, 0xFFFF7A90);   // tongue out
+            float paw = playing ? beat * 8 : 0;
+            oval(c, 30, 84, 42, 94, dark); oval(c, 58, 84 - paw, 70, 94 - paw, dark);
+        }
+
+        void drawFrog(Canvas c, boolean playing, boolean asleep, boolean blink, float beat) {
+            int g = 0xFF6BCB77, dg = 0xFF3E9E4D;
+            float sq = playing ? beat * 4 : 0;
+            oval(c, 18 - sq, 50 + sq, 82 + sq, 94, g);           // body squashes to the beat
+            oval(c, 32, 68, 68, 92, 0xFFC9F2C7);
+            oval(c, 20, 30, 80, 70, g);                          // head
+            circle(c, 34, 30, 13, g); circle(c, 66, 30, 13, g);  // eye bumps
+            circle(c, 34, 30, 9, Color.WHITE); circle(c, 66, 30, 9, Color.WHITE);
+            if (asleep || blink) { line(c, 27, 30, 41, 30, 2.2f, 0xFF2B2B33); line(c, 59, 30, 73, 30, 2.2f, 0xFF2B2B33); }
+            else { circle(c, 35, 31, 5, 0xFF2B2B33); circle(c, 67, 31, 5, 0xFF2B2B33); }
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(X(2.4f)); p.setStrokeCap(Paint.Cap.ROUND); p.setColor(dg);
+            c.drawArc(X(34), X(40), X(66), X(playing ? 62 : 56), 15, 150, false, p);      // big smile
+            circle(c, 28, 54, 4, 0x55FF6B8A); circle(c, 72, 54, 4, 0x55FF6B8A);           // cheeks
+            float paw = playing ? beat * 8 : 0;
+            oval(c, 16, 86 - paw, 36, 96 - paw, dg); oval(c, 64, 86, 84, 96, dg);
+        }
+
+        void drawPenguin(Canvas c, boolean playing, boolean asleep, boolean blink, float beat) {
+            int body = 0xFF2B2D42, belly = Color.WHITE, orange = 0xFFFFA62B;
+            float flap = playing ? beat * 30 : 0;
+            c.save(); c.rotate(20 + flap, X(26), X(52)); oval(c, 14, 50, 30, 80, body); c.restore();   // flippers
+            c.save(); c.rotate(-20 - flap, X(74), X(52)); oval(c, 70, 50, 86, 80, body); c.restore();
+            oval(c, 24, 18, 76, 94, body);
+            oval(c, 32, 36, 68, 92, belly);
+            oval(c, 34, 22, 66, 48, belly);
+            eyes(c, 42, 58, 33, 3.6f, asleep, blink);
+            tri(c, 44, 40, 56, 40, 50, playing ? 50 : 47, orange);
+            circle(c, 35, 44, 3, 0x55FF6B8A); circle(c, 65, 44, 3, 0x55FF6B8A);
+            float step = playing ? beat * 6 : 0;
+            oval(c, 30, 90 - step, 46, 98 - step, orange); oval(c, 54, 90, 70, 98, orange);
+        }
     }
 
     // ---------- up next (the queue) ----------
@@ -4318,6 +4650,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(icon ? dp(40) : -2, dp(40));
         lp.setMargins(dp(icon ? 6 : 8), 0, 0, 0);
         b.setLayoutParams(lp);
+        bounce(b);
         return b;
     }
 
@@ -4503,10 +4836,11 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         queueBtn.setGravity(Gravity.CENTER);
         queueBtn.setContentDescription("Up next");
         queueBtn.setOnClickListener(v -> showQueue());
+        if (!pet().equals("off")) nowRow.addView(new PetView(this, pet()), new LinearLayout.LayoutParams(dp(44), dp(44)));
         nowRow.addView(queueBtn, new LinearLayout.LayoutParams(dp(40), dp(44)));
         nowHeart = label(ic(R.drawable.n_heart), t.mute, 22, false);
         nowHeart.setGravity(Gravity.CENTER);
-        nowHeart.setOnClickListener(v -> { Song s = cur(); if (s != null) toggleFav(s); });
+        nowHeart.setOnClickListener(v -> { Song s = cur(); if (s != null) { toggleFav(s); if (favs.contains(s.id)) heartBurst(v, t.acc); else pop(v); } });
         nowRow.addView(nowHeart, new LinearLayout.LayoutParams(dp(44), dp(44)));
         panel.addView(nowRow);
 
@@ -4562,8 +4896,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             tab.addView(label(ic(tabIcons[i]), t.mute, 20, false));
             tab.addView(label(tabs[i], t.mute, 11, false));
             for (int k = 0; k < 2; k++) ((TextView) tab.getChildAt(k)).setGravity(Gravity.CENTER);
-            if (m == 4) tab.setOnClickListener(v -> showConvert(null, false));
-            else tab.setOnClickListener(v -> setMode(m));
+            if (m == 4) tab.setOnClickListener(v -> { pop(tab.getChildAt(0)); showConvert(null, false); });
+            else tab.setOnClickListener(v -> { if (m != mode) pop(tab.getChildAt(0)); setMode(m); });
+            bounce(tab);
             nav.addView(tab, new LinearLayout.LayoutParams(0, -1, 1f));
         }
         return nav;
@@ -4598,6 +4933,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 : m == ALBUM ? "Search this album" : "Search songs, artists, albums");
         if (m == SONGS || m == FAVS || m == ALBUM || m == RECENT) {
             listView = newGrid(grid && !reorder ? prefs.getInt("cols", 2) : 1);
+            animateList(listView);
             songAdapter = new SongAdapter();
             listView.setAdapter(songAdapter);
             listView.setOnItemClickListener((parent, view, pos, id) -> {
@@ -4608,6 +4944,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             content.addView(listView);
         } else if (m == ALBUMS) {
             listView = newGrid(2);
+            animateList(listView);
             albumAdapter = new AlbumAdapter();
             listView.setAdapter(albumAdapter);
             listView.setOnItemClickListener((parent, view, pos, id) -> {
@@ -4737,6 +5074,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(s, s);
         lp.setMargins(dp(3), 0, dp(3), 0);
         b.setLayoutParams(lp);
+        bounce(b);
         return b;
     }
 
@@ -4950,7 +5288,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             boolean f = favs.contains(s.id);
             h.setText(ic(f ? R.drawable.n_heart_on : R.drawable.n_heart));
             h.setTextColor(f ? t.acc : t.mute);
-            h.setOnClickListener(v -> toggleFav(s));
+            h.setOnClickListener(v -> { toggleFav(s); if (favs.contains(s.id)) heartBurst(v, t.acc); else pop(v); });
         }
 
         boolean isCurrent(Song s) { Song c = cur(); return c != null && c.id == s.id; }
