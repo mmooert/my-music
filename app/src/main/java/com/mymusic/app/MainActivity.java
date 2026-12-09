@@ -750,7 +750,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     // ---------- "Find music" screen ----------
-    static final int PICK_FOLDER = 4242, PICK_COVER = 4243, PICK_FILE = 4244, PICK_BG = 4245, ORGANIZE = 4246,
+    static final int PICK_FOLDER = 4242, PICK_COVER = 4243, PICK_FILE = 4244, PICK_BG = 4245, ORGANIZE = 4246, MOVE_ROOT = 4254,
             PICK_NP_PIC = 4248, PICK_NP_VIDEO = 4249, BACKUP_SAVE = 4251, BACKUP_OPEN = 4252;
 
     // ---------- auto organizer ----------
@@ -985,6 +985,73 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         dlg[0] = new AlertDialog.Builder(this).setView(frame).create();
         dlg[0].show();
         if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    }
+
+    // ---------- move the songs folder (e.g. Music/o) into Music/My Music/Songs ----------
+    final List<Song> moveSongs = new ArrayList<>();
+    final List<String> movePaths = new ArrayList<>();
+
+    void askMoveToMyMusic() {
+        if (Build.VERSION.SDK_INT < 30) { toast("Moving songs needs Android 11 or newer"); return; }
+        moveSongs.clear(); movePaths.clear();
+        for (Song so : all) {
+            if (so.path == null || so.id < 0) continue;
+            String p = so.path.replace('\\', '/');
+            int i = p.indexOf("/" + ORG_ROOT);
+            if (i < 0) continue;
+            String rest = p.substring(i + 1 + ORG_ROOT.length()); // "Metal/song.mp3" or "song.mp3"
+            int slash = rest.lastIndexOf('/');
+            moveSongs.add(so);
+            movePaths.add(NEW_ROOT + (slash < 0 ? "" : rest.substring(0, slash + 1)));
+        }
+        String from = songRootName();
+        if (moveSongs.isEmpty()) {
+            prefs.edit().putString("song_root", NEW_ROOT).apply();
+            ORG_ROOT = NEW_ROOT;
+            toast("Done: new songs go to Music/My Music/Songs");
+            return;
+        }
+        dialog().setTitle("Move " + moveSongs.size() + " songs?")
+                .setMessage("Everything in " + from + " moves to Music/My Music/Songs, keeping the style folders. "
+                        + "After that, Auto-organize and Convert put songs there too. Your favorites and albums stay the same.\n\n"
+                        + "Android will ask you to allow it.")
+                .setPositiveButton("Move them", (d, w) -> {
+                    List<Uri> uris = new ArrayList<>();
+                    for (Song so : moveSongs) uris.add(so.uri);
+                    try {
+                        startIntentSenderForResult(MediaStore.createWriteRequest(getContentResolver(), uris).getIntentSender(), MOVE_ROOT, null, 0, 0, 0);
+                    } catch (Exception e) { toast("Couldn't ask to move the songs"); }
+                })
+                .setNegativeButton("Cancel", (d, w) -> moveSongs.clear()).show();
+    }
+
+    void finishMoveToMyMusic() {
+        TextView msg = label("Moving songs…", t.ink, 15, false);
+        msg.setPadding(dp(24), dp(20), dp(24), dp(8));
+        AlertDialog wait = dialog().setView(msg).setCancelable(false).show();
+        final List<Song> ss = new ArrayList<>(moveSongs);
+        final List<String> ps = new ArrayList<>(movePaths);
+        moveSongs.clear(); movePaths.clear();
+        pool.execute(() -> {
+            int moved = 0;
+            for (int i = 0; i < ss.size(); i++) {
+                try {
+                    android.content.ContentValues v = new android.content.ContentValues();
+                    v.put(MediaStore.Audio.Media.RELATIVE_PATH, ps.get(i));
+                    if (getContentResolver().update(ss.get(i).uri, v, null, null) > 0) moved++;
+                } catch (Exception ignored) { }
+                final int n = i + 1;
+                if (n % 10 == 0) handler.post(() -> msg.setText("Moving songs… " + n + " of " + ss.size()));
+            }
+            final int fm = moved;
+            handler.post(() -> {
+                try { wait.dismiss(); } catch (Exception ignored) { }
+                ORG_ROOT = NEW_ROOT;
+                prefs.edit().putString("song_root", NEW_ROOT).apply();
+                toast("Moved " + fm + " of " + ss.size() + " songs to Music/My Music/Songs ✓");
+                loadSongs();
+            });
+        });
     }
 
     void startOrganize() {
@@ -1499,6 +1566,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(-1, dp(44));
         op.setMargins(0, 0, 0, dp(8));
         box.addView(org, op);
+        if (!ORG_ROOT.equals(NEW_ROOT)) {
+            Button mv = pill(icText(R.drawable.ic_folder, "Move my songs to the My Music folder"), false);
+            mv.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); askMoveToMyMusic(); });
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(-1, dp(44));
+            mp.setMargins(0, 0, 0, dp(8));
+            box.addView(mv, mp);
+        }
         android.widget.CheckBox autoC = new android.widget.CheckBox(this);
         autoC.setText("Ask me to sort new songs when they show up");
         autoC.setTextColor(t.ink);
@@ -1548,6 +1622,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == ORGANIZE) { if (res == RESULT_OK) finishOrganize(); return; }
+        if (req == MOVE_ROOT) { if (res == RESULT_OK) finishMoveToMyMusic(); else moveSongs.clear(); return; }
         if (req == DELETE_REQ) { onDeleteAllowed(res); return; }
         if (req == PICK_BACKUP_TREE) { onBackupTreePicked(res, data); return; }
         if (req == BACKUP_SAVE || req == BACKUP_OPEN) {

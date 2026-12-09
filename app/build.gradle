@@ -6,8 +6,8 @@ android {
         applicationId "com.mymusic.app"
         minSdk 26
         targetSdk 34
-        versionCode 22
-        versionName "2.20"
+        versionCode 23
+        versionName "2.21"
         // which download this copy updates from: the main phone's or the Motorola's (own key)
         resValue "string", "update_asset", (project.findProperty("mmVariant") == "motorola") ? "MyMusic-Motorola.apk" : "MyMusic.apk"
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
