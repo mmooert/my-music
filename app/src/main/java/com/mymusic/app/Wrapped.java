@@ -266,11 +266,34 @@ final class Wrapped {
         go(0);
     }
 
+    /** How long all your songs last back to back, in words. */
+    String libraryTime() {
+        long ms = 0;
+        for (MainActivity.Song s : a.all) ms += Math.max(0, s.duration);
+        long min = ms / 60000, d = min / 1440, h = (min % 1440) / 60, m = min % 60;
+        StringBuilder b = new StringBuilder();
+        if (d > 0) b.append(d).append(d == 1 ? " day" : " days");
+        if (h > 0) b.append(b.length() > 0 ? ", " : "").append(h).append(h == 1 ? " hour" : " hours");
+        if (d == 0 && m > 0) b.append(b.length() > 0 ? " and " : "").append(m).append(m == 1 ? " minute" : " minutes");
+        return b.length() == 0 ? "less than a minute" : b.toString();
+    }
+
+    void funFact() {
+        long ms = 0;
+        for (MainActivity.Song s : a.all) ms += Math.max(0, s.duration);
+        long hours = ms / 3600000;
+        String extra = hours >= 24 ? " No sleep, no breaks. Good luck!" : hours >= 3 ? " That's a long road trip sorted." : " Easy, you could do that today!";
+        int n = a.all.size();
+        add("Fun fact! Playing all " + String.format(Locale.US, "%,d", n) + " of your songs once, back to back, would take " + libraryTime() + "." + extra,
+                () -> bigText(libraryTime(), "to hear all " + String.format(Locale.US, "%,d", n) + " songs once in a row"), null);
+    }
+
     void buildSlides() {
         String yr = String.valueOf(year);
         if (top.isEmpty() || totalMs < 60000) {
             add("Hi! I'm DJ Byte. I haven't heard enough of your music yet this year. Play a few songs and come back. I'll be listening!",
                     () -> bigText("Nothing yet", "Play some songs first"), null);
+            if (!a.all.isEmpty()) funFact();
             return;
         }
         add(soFar ? "Hey, I'm DJ Byte! I've been listening along with you. Here's your " + yr + " so far, and what I think of you right now."
@@ -281,6 +304,7 @@ final class Wrapped {
         String extra = hours >= 48 ? " That's more than " + (hours / 24) + " whole days of music!"
                 : hours >= 2 ? " That's " + hours + " hours of good vibes." : " Every minute counts!";
         add("You listened for " + String.format(Locale.US, "%,d", min) + " minutes." + extra, () -> countUp(min), null);
+        funFact();
 
         if (topGenre != null) add(compliment(topGenre), () -> bigText(topGenre, genrePct + "% of your listening  ·  your top genre"), null);
 
