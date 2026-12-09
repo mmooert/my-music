@@ -6,8 +6,10 @@ android {
         applicationId "com.mymusic.app"
         minSdk 26
         targetSdk 34
-        versionCode 19
-        versionName "2.17"
+        versionCode 20
+        versionName "2.18"
+        // which download this copy updates from: the main phone's or the Motorola's (own key)
+        resValue "string", "update_asset", (project.findProperty("mmVariant") == "motorola") ? "MyMusic-Motorola.apk" : "MyMusic.apk"
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
     }
     externalNativeBuild {

@@ -2961,7 +2961,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 JSONArray as = r.optJSONArray("assets");
                 for (int i = 0; as != null && i < as.length(); i++) {
                     JSONObject a = as.getJSONObject(i);
-                    if (a.optString("name").endsWith(".apk")) apk = a.optString("browser_download_url");
+                    // each phone downloads the file signed with its own key (MyMusic.apk / MyMusic-Motorola.apk)
+                    if (a.optString("name").equals(getString(R.string.update_asset))) apk = a.optString("browser_download_url");
                 }
             } catch (Exception ignored) { }
             final long nv = newest; final String nn = name, url = apk;

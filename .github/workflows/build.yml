@@ -28,6 +28,14 @@ jobs:
         run: gradle assembleDebug --no-daemon
       - name: Rename APK
         run: cp app/build/outputs/apk/debug/app-debug.apk MyMusic.apk
+      - name: Build Motorola APK (its own key)
+        env:
+          MOTO_B64: ${{ secrets.MYMUSIC_KEYSTORE_MOTO }}
+        run: |
+          if [ -z "$MOTO_B64" ]; then echo "No Motorola key yet, skipping"; exit 0; fi
+          echo "$MOTO_B64" | base64 -d > app/mymusic.keystore
+          gradle assembleDebug --no-daemon -PmmVariant=motorola
+          cp app/build/outputs/apk/debug/app-debug.apk MyMusic-Motorola.apk
       - name: Publish download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -35,7 +43,8 @@ jobs:
           gh release delete latest --yes --cleanup-tag || true
           VC=$(grep -oP 'versionCode \K[0-9]+' app/build.gradle)
           VN=$(grep -oP 'versionName "\K[^"]+' app/build.gradle)
-          gh release create latest MyMusic.apk --title "My Music $VN" --notes "Tap MyMusic.apk below to download the app.
+          FILES="MyMusic.apk"; if [ -f MyMusic-Motorola.apk ]; then FILES="$FILES MyMusic-Motorola.apk"; fi
+          gh release create latest $FILES --title "My Music $VN" --notes "Tap MyMusic.apk below to download the app (MyMusic-Motorola.apk for the Motorola).
 
           Version: $VN
           Version code: $VC"
