@@ -196,7 +196,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     static class Album {
-        String name; final List<Long> ids = new ArrayList<>(); boolean user; boolean creator;
+        String name; final List<Long> ids = new ArrayList<>(); boolean user; boolean creator; boolean smart;
         Album(String name, boolean user) { this.name = name; this.user = user; }
     }
 
@@ -228,6 +228,20 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     boolean shuffle = false, repeat = false, loaded = false, noPermission = false;
     String query = "";
     MediaPlayer player;
+    Stats stats;
+    /** Listening time of the current song (a play counts after 30 s). */
+    long songListened = 0, lastTick = 0;
+    boolean songCounted = false;
+    /** Sleep timer: 0 off (the default), 1 after some minutes, 2 end of this song, 3 end of the album. */
+    int sleepMode = 0;
+    long sleepAt = 0;
+    /** The song fading out while the next one fades in. */
+    MediaPlayer fadeOld;
+    long fadeStart = 0;
+    int fadeLen = 0;
+    boolean crossStarting = false;
+    android.media.audiofx.Equalizer eq;
+    android.media.audiofx.BassBoost bass;
     final Handler handler = new Handler(Looper.getMainLooper());
     final Random random = new Random();
     SharedPreferences prefs;
@@ -295,6 +309,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getPreferences(MODE_PRIVATE);
+        stats = new Stats(prefs);
+        try {
+            ((android.media.AudioManager) getSystemService(AUDIO_SERVICE)).registerAudioDeviceCallback(new android.media.AudioDeviceCallback() {
+                @Override public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] d) { applyEq(); }
+                @Override public void onAudioDevicesRemoved(android.media.AudioDeviceInfo[] d) { applyEq(); }
+            }, handler);
+        } catch (Exception ignored) { }
         t = makeTheme();
         textScale = prefs.getFloat("text_scale", 1f);
         grid = prefs.getBoolean("grid", false);
@@ -451,6 +472,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     @Override
     protected void onStop() {
         super.onStop();
+        if (stats != null) stats.save(true);
         appVisible = false;
         chessLive = false; // closed: the phone checks for chess moves in the background instead
         if (chessStore().active() && chessStore().result().isEmpty()) ChessStore.schedule(this, true);
@@ -565,6 +587,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             }
         } catch (Exception ignored) { }
         loaded = true;
+        remapRestored();
         decideSongRoot();
         rebuildFolderAlbums();
 
@@ -581,6 +604,32 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (!petGreeted && new PetCare(this).giftWaiting()) { petGreeted = true; handler.postDelayed(() -> showPetGift(null), 1800); }
         scanExtraFolders();
         handler.postDelayed(this::checkNewSongs, 1200);
+    }
+
+    /** After restoring a backup (maybe from another phone): find the same songs by file name and size. */
+    void remapRestored() {
+        String rk = prefs.getString("restore_keys", null);
+        if (rk == null) return;
+        try {
+            JSONObject keys = new JSONObject(rk);
+            Map<String, Long> now = new HashMap<>();
+            for (Song x : all) now.put(editKey(x), x.id);
+            java.util.function.LongUnaryOperator map = old -> {
+                String k = keys.optString(String.valueOf(old), null);
+                Long n = k == null ? null : now.get(k);
+                return n == null ? old : n;
+            };
+            List<Long> f = new ArrayList<>(favs);
+            favs.clear();
+            for (Long id : f) favs.add(map.applyAsLong(id));
+            for (int i = 0; i < recent.size(); i++) recent.set(i, map.applyAsLong(recent.get(i)));
+            for (Album a : userAlbums) for (int i = 0; i < a.ids.size(); i++) a.ids.set(i, map.applyAsLong(a.ids.get(i)));
+            saveFavs();
+            saveRecent();
+            saveAlbums();
+            prefs.edit().putLong("last", map.applyAsLong(prefs.getLong("last", -1))).apply();
+        } catch (Exception ignored) { }
+        prefs.edit().remove("restore_keys").apply();
     }
 
     void rebuildFolderAlbums() {
@@ -1714,6 +1763,43 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         showFindMusic();
     }
 
+    /** Playlists that fill themselves. */
+    List<Album> smartAlbums() {
+        List<Album> out = new ArrayList<>();
+        if (stats == null || all.isEmpty()) return out;
+        long now = System.currentTimeMillis(), day = 86400000L;
+        Map<Long, Integer> plays = new HashMap<>();
+        Map<Long, Long> last = new HashMap<>();
+        for (Song x : all) { String k = editKey(x); plays.put(x.id, stats.plays(k)); last.put(x.id, stats.last(k)); }
+        List<Song> most = new ArrayList<>();
+        for (Song x : all) if (plays.get(x.id) > 0) most.add(x);
+        Collections.sort(most, (x, y) -> plays.get(y.id) - plays.get(x.id));
+        addSmart(out, "Most played", most);
+        List<Song> old = new ArrayList<>(), never = new ArrayList<>();
+        for (Song x : all) {
+            long l = last.get(x.id);
+            if (l > 0 && now - l > 30 * day) old.add(x);
+            else if (l == 0 && x.added > 0 && now - x.added * 1000 > 30 * day) never.add(x);
+        }
+        Collections.sort(old, (x, y) -> Long.compare(last.get(x.id), last.get(y.id)));
+        Collections.shuffle(never, new Random(now / day)); // a different mix each day
+        old.addAll(never);
+        addSmart(out, "Not heard in a while", old);
+        List<Song> fresh = new ArrayList<>();
+        for (Song x : all) if (x.added > 0 && now - x.added * 1000 < 7 * day) fresh.add(x);
+        Collections.sort(fresh, (x, y) -> Long.compare(y.added, x.added));
+        addSmart(out, "Added this week", fresh);
+        return out;
+    }
+
+    void addSmart(List<Album> out, String name, List<Song> l) {
+        if (l.isEmpty()) return;
+        Album a = new Album(name, false);
+        a.smart = true;
+        for (int i = 0; i < Math.min(50, l.size()); i++) a.ids.add(l.get(i).id);
+        out.add(a);
+    }
+
     List<Song> songsOf(Album a) {
         List<Song> out = new ArrayList<>();
         for (Long id : a.ids) { Song s = byId.get(id); if (s != null) out.add(s); }
@@ -1741,16 +1827,128 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         List<Song> src = mode == FAVS ? favSongs() : mode == RECENT ? recentSongs() : mode == ALBUM && openAlbum != null ? songsOf(openAlbum) : all;
         if (mode == SONGS || mode == FAVS || mode == ALBUM || mode == RECENT) {
             for (Song s : src) if (matches(s, needle)) shown.add(s);
-            if (mode == SONGS || (mode == ALBUM && openAlbum != null && !openAlbum.user)) sortSongs(shown);
+            if (mode == SONGS || (mode == ALBUM && openAlbum != null && !openAlbum.user && !openAlbum.smart)) sortSongs(shown);
         } else if (mode == ALBUMS) {
+            for (Album a : smartAlbums()) if (needle.isEmpty() || a.name.toLowerCase(Locale.ROOT).contains(needle)) albumsShown.add(a);
             for (Album a : userAlbums) if (needle.isEmpty() || a.name.toLowerCase(Locale.ROOT).contains(needle)) albumsShown.add(a);
             for (Album a : folderAlbums) if (needle.isEmpty() || a.name.toLowerCase(Locale.ROOT).contains(needle)) albumsShown.add(a);
             for (Album a : creatorAlbums) if (needle.isEmpty() || a.name.toLowerCase(Locale.ROOT).contains(needle)) albumsShown.add(a);
         }
         if (songAdapter != null) songAdapter.notifyDataSetChanged();
         if (albumAdapter != null) albumAdapter.notifyDataSetChanged();
+        if (homeBox != null && listView != null) {
+            boolean home = mode == SONGS && query.isEmpty() && prefs.getBoolean("home_view", true);
+            homeBox.setVisibility(home ? View.VISIBLE : View.GONE);
+            listView.setVisibility(home ? View.GONE : View.VISIBLE);
+        }
         updateBar();
         updateEmpty();
+    }
+
+    // ---------- home: Wrapped, continue listening, recently added, big album tiles ----------
+    View homeBox;
+
+    View buildHome() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), 0, dp(12), dp(16));
+        sv.addView(box);
+        // Wrapped banner
+        LinearLayout banner = new LinearLayout(this);
+        banner.setGravity(Gravity.CENTER_VERTICAL);
+        banner.setPadding(dp(16), dp(14), dp(16), dp(14));
+        banner.setBackground(grad(t.acc2, t.acc, 20));
+        LinearLayout bt = new LinearLayout(this);
+        bt.setOrientation(LinearLayout.VERTICAL);
+        bt.addView(label("Your " + Stats.year() + " so far", Color.WHITE, 18, true));
+        bt.addView(label("DJ Byte counts down your top songs and guesses what you're like", 0xE6FFFFFF, 13, false));
+        banner.addView(bt, new LinearLayout.LayoutParams(0, -2, 1f));
+        banner.addView(label(ic(R.drawable.ic_play), Color.WHITE, 24, true));
+        banner.setOnClickListener(v -> new Wrapped(this).show());
+        bounce(banner);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
+        bl.setMargins(0, dp(4), 0, dp(6));
+        box.addView(banner, bl);
+
+        List<Song> rec = recentSongs();
+        if (!rec.isEmpty()) songRow(box, "Continue listening", rec.subList(0, Math.min(12, rec.size())));
+        List<Song> added = new ArrayList<>(all);
+        Collections.sort(added, (x, y) -> Long.compare(y.added, x.added));
+        if (!added.isEmpty()) songRow(box, "Recently added", added.subList(0, Math.min(12, added.size())));
+        List<Album> smart = smartAlbums();
+        for (Album a : smart) if (a.name.equals("Most played")) songRow(box, "Most played", songsOf(a).subList(0, Math.min(12, a.ids.size())));
+        List<Album> tiles = new ArrayList<>(smart);
+        tiles.addAll(userAlbums);
+        tiles.addAll(folderAlbums);
+        tiles.addAll(creatorAlbums);
+        if (!tiles.isEmpty()) {
+            box.addView(section("Albums"));
+            android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            LinearLayout row = new LinearLayout(this);
+            hs.addView(row);
+            for (int i = 0; i < Math.min(14, tiles.size()); i++) {
+                Album a = tiles.get(i);
+                List<Song> ss = songsOf(a);
+                if (ss.isEmpty()) continue;
+                LinearLayout tile = tile(ss.get(0), a.name, ss.size() + (ss.size() == 1 ? " song" : " songs"), dp(150));
+                tile.setOnClickListener(v -> { openAlbum = a; setMode(ALBUM); });
+                row.addView(tile);
+            }
+            box.addView(hs);
+        }
+        Button allBtn = pill("See all songs", false);
+        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, dp(44));
+        al.setMargins(0, dp(16), 0, 0);
+        box.addView(allBtn, al);
+        allBtn.setOnClickListener(v -> { prefs.edit().putBoolean("home_view", false).apply(); setMode(SONGS); });
+        return sv;
+    }
+
+    void songRow(LinearLayout box, String title, List<Song> list) {
+        box.addView(section(title));
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        hs.addView(row);
+        final List<Song> l = new ArrayList<>(list);
+        for (int i = 0; i < l.size(); i++) {
+            Song x = l.get(i);
+            LinearLayout tile = tile(x, x.title, x.artist.equals("Unknown artist") ? "" : x.artist, dp(108));
+            final int k = i;
+            tile.setOnClickListener(v -> playList(l, k));
+            tile.setOnLongClickListener(v -> { songMenu(x); return true; });
+            row.addView(tile);
+        }
+        box.addView(hs);
+    }
+
+    LinearLayout tile(Song cover, String title, String sub, int size) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setPadding(0, 0, dp(10), 0);
+        ImageView art = new ImageView(this);
+        art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        art.setBackground(grad(t.acc2, t.acc, 16));
+        art.setClipToOutline(true);
+        art.setImageResource(R.drawable.ic_music);
+        art.setPadding(size / 3, size / 3, size / 3, size / 3);
+        tile.addView(art, new LinearLayout.LayoutParams(size, size));
+        loadArt(cover, size, b -> { if (b != null) { art.setPadding(0, 0, 0, 0); art.setImageBitmap(b); } });
+        TextView tt = label(title, t.ink, 13, true);
+        tt.setSingleLine(true);
+        tt.setEllipsize(TextUtils.TruncateAt.END);
+        tt.setPadding(0, dp(6), 0, 0);
+        tile.addView(tt, new LinearLayout.LayoutParams(size, -2));
+        if (!sub.isEmpty()) {
+            TextView st = label(sub, t.mute, 11, false);
+            st.setSingleLine(true);
+            st.setEllipsize(TextUtils.TruncateAt.END);
+            tile.addView(st, new LinearLayout.LayoutParams(size, -2));
+        }
+        bounce(tile);
+        return tile;
     }
 
     void updateEmpty() {
@@ -1826,7 +2024,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         Song s = cur();
         if (s == null) return;
         if (start) stopPreview();
+        if (!crossStarting) releaseFade();
         if (player != null) player.release();
+        songListened = 0;
+        songCounted = false;
         player = new MediaPlayer();
         player.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -1843,10 +2044,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             return;
         }
         player.setOnCompletionListener(mp -> {
+            if (sleepMode == 2 || (sleepMode == 3 && (qi >= queue.size() - 1))) { mp.seekTo(0); sleepNow(); return; }
             if (repeat) { mp.seekTo(0); mp.start(); refresh(); }
             else next();
         });
-        if (start) { player.start(); addRecent(s.id); }
+        applyEq();
+        if (crossStarting) { try { player.setVolume(0f, 0f); } catch (Exception ignored) { } }
+        if (start) { player.start(); addRecent(s.id); fetchLyrics(s, false); }
         prefs.edit().putLong("last", s.id).apply();
         refresh();
         applySongTheme();
@@ -1865,8 +2069,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             else if (!all.isEmpty()) playList(all, 0);
             return;
         }
+        releaseFade();
         if (player.isPlaying()) player.pause(); else { stopPreview(); player.start(); }
         refresh();
+        if (stats != null) stats.save(true);
     }
 
     public void next() {
@@ -1890,6 +2096,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     void pauseMain() {
+        releaseFade();
         if (isPlaying()) { player.pause(); refresh(); }
     }
 
@@ -1955,6 +2162,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     if (npSeek != null && !npSeeking) { npSeek.setProgress(pos); npCur.setText(fmt(pos)); }
                 } catch (Exception ignored) { }
             }
+            try { tickExtras(); } catch (Exception ignored) { }
             handler.postDelayed(this, 500);
         }
     };
@@ -2410,7 +2618,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         top.addView(head, new LinearLayout.LayoutParams(0, -2, 1f));
         npShuf = npIcon(ic(R.drawable.ic_shuffle), 22, () -> { setShuffle(!shuffle); refresh(); });
         top.addView(npShuf);
-        top.addView(npIcon(ic(R.drawable.ic_tune), 22, this::openEqualizer));
+        top.addView(npIcon(ic(R.drawable.ic_tune), 22, this::showSound));
         top.addView(npIcon(ic(R.drawable.ic_palette), 22, this::showPlayerLook));
         top.addView(npIcon(ic(R.drawable.ic_more_vert), 22, () -> { Song s = cur(); if (s != null) songMenu(s); }));
         col.addView(top);
@@ -2484,11 +2692,18 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         npLyricsChip.setPadding(dp(12), dp(6), dp(12), dp(6));
         npLyricsChip.setBackground(round(withAlpha(t.ink, 28), 14));
         npLyricsChip.setOnClickListener(v -> {
-            if (!hasLyrics()) editLyrics();
+            if (!hasLyrics()) fetchLyrics(cur(), true);
             else { npLyrics = !npLyrics; refreshNowPlaying(); }
         });
         npLyricsChip.setOnLongClickListener(v -> { editLyrics(); return true; });
         lRow.addView(npLyricsChip);
+        npSleepChip = label(sleepLabel(), t.ink, 13, true);
+        npSleepChip.setPadding(dp(12), dp(6), dp(12), dp(6));
+        npSleepChip.setBackground(round(withAlpha(t.ink, 28), 14));
+        npSleepChip.setOnClickListener(v -> showSleepTimer());
+        LinearLayout.LayoutParams scl = new LinearLayout.LayoutParams(-2, -2);
+        scl.setMargins(dp(8), 0, 0, 0);
+        lRow.addView(npSleepChip, scl);
         panel.addView(lRow);
 
         // seek
@@ -2573,9 +2788,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             try { int d = player.getDuration(); npSeek.setMax(Math.max(d, 1)); npDur.setText(fmt(d)); } catch (Exception ignored) { }
         }
         boolean lyr = hasLyrics();
-        npLyricsChip.setText(icText(R.drawable.ic_mic, lyr ? (npLyrics ? "Hide lyrics" : "Lyrics") : "No lyrics  ·  Add"));
+        npLyricsChip.setText(icText(R.drawable.ic_mic, lyr ? (npLyrics ? "Hide lyrics" : "Lyrics") : "Find lyrics"));
+        if (npSleepChip != null) npSleepChip.setText(sleepLabel());
         if (!lyr) npLyrics = false;
-        npLyricsText.setText(lyr ? lyricsOf(s) : "");
+        showLyrics(s, lyr);
         npLyricsBox.setVisibility(npLyrics ? View.VISIBLE : View.GONE);
         npStage.setVisibility(npLyrics ? View.INVISIBLE : View.VISIBLE);
         npStage.setSpinning(playing && npDisk());
@@ -2727,6 +2943,461 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         releaseVideoPlayer();
         npVideo = null;
         npBgImage = null;
+    }
+
+    // ---------- every half second: listening stats, sleep timer, fades, lyrics ----------
+    void tickExtras() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        long dt = lastTick == 0 ? 0 : Math.min(2000, now - lastTick);
+        lastTick = now;
+        Song cs = cur();
+        if (cs != null && stats != null && isPlaying() && dt > 0) {
+            String key = editKey(cs);
+            stats.listen(key, cs.title, cs.artist, styleOf(cs), dt);
+            songListened += dt;
+            if (!songCounted && (songListened >= 30000 || (cs.duration > 0 && songListened >= cs.duration * 0.6))) {
+                songCounted = true;
+                stats.play(key);
+            }
+            stats.save(false);
+        }
+        // sleep timer: fades out over the last 20 seconds
+        if (sleepMode == 1 && sleepAt > 0) {
+            long left = sleepAt - now;
+            if (left <= 0) sleepNow();
+            else if (left < 20000 && player != null && fadeOld == null) { float v = left / 20000f; try { player.setVolume(v, v); } catch (Exception ignored) { } }
+            if (npOpen && npSleepChip != null) npSleepChip.setText(sleepLabel());
+        }
+        // songs fade into each other
+        int cf = prefs.getInt("fade_secs", 4) * 1000;
+        boolean lastBeforeSleep = sleepMode == 2 || (sleepMode == 3 && qi >= queue.size() - 1) || (sleepMode == 1 && sleepAt - now < 30000);
+        if (cf > 0 && fadeOld == null && !repeat && !lastBeforeSleep && queue.size() > 1 && isPlaying()) {
+            try {
+                int d = player.getDuration(), pos = player.getCurrentPosition();
+                if (d > cf * 3 && d - pos <= cf && d - pos > 400) startCrossfade(d - pos);
+            } catch (Exception ignored) { }
+        }
+        if (npOpen && npLyrics && lrc != null) syncLyrics(false);
+    }
+
+    void startCrossfade(int len) {
+        MediaPlayer old = player;
+        if (old == null) return;
+        old.setOnCompletionListener(mp -> releaseFade());
+        fadeOld = old;
+        player = null;
+        wrapped = qi >= queue.size() - 1;
+        qi = (qi + 1) % queue.size();
+        crossStarting = true;
+        prepare(true);
+        crossStarting = false;
+        if (player == null) { releaseFade(); return; }
+        fadeStart = android.os.SystemClock.elapsedRealtime();
+        fadeLen = Math.max(500, len);
+        handler.post(fadeStep);
+    }
+
+    final Runnable fadeStep = new Runnable() {
+        @Override public void run() {
+            if (fadeOld == null) return;
+            float k = Math.min(1f, (android.os.SystemClock.elapsedRealtime() - fadeStart) / (float) fadeLen);
+            try { if (player != null) player.setVolume(k, k); fadeOld.setVolume(1 - k, 1 - k); } catch (Exception ignored) { }
+            if (k >= 1f) releaseFade(); else handler.postDelayed(this, 50);
+        }
+    };
+
+    void releaseFade() {
+        handler.removeCallbacks(fadeStep);
+        if (fadeOld != null) {
+            try { fadeOld.release(); } catch (Exception ignored) { }
+            fadeOld = null;
+            try { if (player != null) player.setVolume(1f, 1f); } catch (Exception ignored) { }
+        }
+    }
+
+    // ---------- sleep timer (off unless you turn it on) ----------
+    TextView npSleepChip;
+
+    String sleepLabel() {
+        if (sleepMode == 0) return "Sleep timer: off";
+        if (sleepMode == 2) return "Sleep: end of song";
+        if (sleepMode == 3) return "Sleep: end of album";
+        long left = Math.max(0, sleepAt - android.os.SystemClock.elapsedRealtime());
+        return "Sleep in " + fmt(left);
+    }
+
+    void sleepNow() {
+        releaseFade();
+        try { if (player != null) { if (player.isPlaying()) player.pause(); player.setVolume(1f, 1f); } } catch (Exception ignored) { }
+        sleepMode = 0;
+        sleepAt = 0;
+        refresh();
+        refreshNowPlaying();
+        toast("Sleep timer: music stopped. Good night!");
+    }
+
+    void showSleepTimer() {
+        LinearLayout box = cardBox();
+        box.addView(label("Sleep timer", t.ink, 20, true));
+        box.addView(label("Stops the music by itself. It's off unless you turn it on here.", t.mute, 13, false));
+        final AlertDialog[] dlg = new AlertDialog[1];
+        String[] names = {"Off", "15 minutes", "30 minutes", "45 minutes", "1 hour", "End of this song", "End of this album"};
+        int curPick = sleepMode == 0 ? 0 : sleepMode == 2 ? 5 : sleepMode == 3 ? 6 : -1;
+        for (int i = 0; i < names.length; i++) {
+            final int k = i;
+            Button b = pill(names[i], i == curPick);
+            if (i != curPick) b.setBackground(round(withAlpha(t.ink, 18), 20));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(44));
+            lp.setMargins(0, dp(i == 0 ? 12 : 6), 0, 0);
+            box.addView(b, lp);
+            b.setOnClickListener(v -> {
+                try { if (player != null) player.setVolume(1f, 1f); } catch (Exception ignored) { }
+                if (k == 0) { sleepMode = 0; sleepAt = 0; toast("Sleep timer off"); }
+                else if (k <= 4) {
+                    int min = k == 4 ? 60 : k * 15;
+                    sleepMode = 1;
+                    sleepAt = android.os.SystemClock.elapsedRealtime() + min * 60000L;
+                    toast("Music stops in " + (min == 60 ? "1 hour" : min + " minutes"));
+                } else { sleepMode = k == 5 ? 2 : 3; toast(k == 5 ? "Music stops after this song" : "Music stops after this album"); }
+                if (npSleepChip != null) npSleepChip.setText(sleepLabel());
+                dlg[0].dismiss();
+            });
+        }
+        dlg[0] = showCard(box);
+    }
+
+    LinearLayout cardBox() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(18), dp(20), dp(16));
+        box.setBackground(round(t.card, 24));
+        return box;
+    }
+
+    AlertDialog showCard(View box) {
+        ScrollView sc = new ScrollView(this);
+        sc.addView(box);
+        AlertDialog d = new AlertDialog.Builder(this).setView(sc).create();
+        d.show();
+        if (d.getWindow() != null) d.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        return d;
+    }
+
+    // ---------- sound: equalizer per headset + fades ----------
+    static final String[] EQ_NAMES = {"Flat", "Bass", "Rock", "Pop", "Vocal", "Jazz", "Classical", "Electronic", "Custom"};
+    static final int[][] EQ_PRESETS = {{0, 0, 0, 0, 0}, {600, 400, 0, 0, 0}, {500, 300, -100, 300, 500}, {-100, 200, 500, 200, -100},
+            {-200, -100, 400, 400, 100}, {400, 200, -200, 200, 500}, {500, 300, -200, 400, 400}, {500, 300, 0, 200, 500}};
+
+    /** The headset that's plugged in or connected, so each one keeps its own sound. */
+    String audioDevice() {
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            for (android.media.AudioDeviceInfo d : am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
+                int ty = d.getType();
+                boolean bt = ty == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || ty == 26 || ty == 27;
+                boolean wired = ty == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET || ty == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES;
+                boolean usb = ty == android.media.AudioDeviceInfo.TYPE_USB_HEADSET;
+                if (!bt && !wired && !usb) continue;
+                String n = d.getProductName() == null ? "" : d.getProductName().toString().trim();
+                if (n.isEmpty() || n.equalsIgnoreCase(Build.MODEL) || !bt) n = bt ? "Bluetooth headset" : usb ? "USB headset" : "Wired headset";
+                return n;
+            }
+        } catch (Exception ignored) { }
+        return "Phone speaker";
+    }
+
+    JSONObject eqAll() { try { return new JSONObject(prefs.getString("eq_cfg", "{}")); } catch (Exception e) { return new JSONObject(); } }
+
+    JSONObject eqFor(String dev) { JSONObject o = eqAll().optJSONObject(dev); return o == null ? new JSONObject() : o; }
+
+    void saveEq(String dev, JSONObject cfg) {
+        try { JSONObject all = eqAll(); all.put(dev, cfg); prefs.edit().putString("eq_cfg", all.toString()).apply(); } catch (Exception ignored) { }
+    }
+
+    static int presetLevel(int preset, int band, int n) {
+        int[] pr = EQ_PRESETS[Math.max(0, Math.min(7, preset))];
+        if (n <= 1) return pr[0];
+        float f = band * 4f / (n - 1);
+        int i = (int) Math.floor(f);
+        if (i >= 4) return pr[4];
+        float k = f - i;
+        return Math.round(pr[i] * (1 - k) + pr[i + 1] * k);
+    }
+
+    int bandLevel(JSONObject cfg, int b, int n) {
+        int preset = cfg.optInt("preset", 0);
+        JSONArray lv = cfg.optJSONArray("levels");
+        return preset == 8 && lv != null && b < lv.length() ? lv.optInt(b) : presetLevel(preset, b, n);
+    }
+
+    void applyEq() {
+        releaseEq();
+        if (player == null) return;
+        JSONObject cfg = eqFor(audioDevice());
+        if (!cfg.optBoolean("on", false)) return;
+        try {
+            eq = new android.media.audiofx.Equalizer(0, player.getAudioSessionId());
+            short n = eq.getNumberOfBands();
+            short[] r = eq.getBandLevelRange();
+            for (short b = 0; b < n; b++) eq.setBandLevel(b, (short) Math.max(r[0], Math.min(r[1], bandLevel(cfg, b, n))));
+            eq.setEnabled(true);
+        } catch (Exception e) { eq = null; }
+        try {
+            int bs = cfg.optInt("bass", 0);
+            if (bs > 0) {
+                bass = new android.media.audiofx.BassBoost(0, player.getAudioSessionId());
+                bass.setStrength((short) Math.min(1000, bs));
+                bass.setEnabled(true);
+            }
+        } catch (Exception e) { bass = null; }
+    }
+
+    void releaseEq() {
+        try { if (eq != null) eq.release(); } catch (Exception ignored) { }
+        try { if (bass != null) bass.release(); } catch (Exception ignored) { }
+        eq = null;
+        bass = null;
+    }
+
+    void showSound() {
+        final AlertDialog[] dlg = new AlertDialog[1];
+        LinearLayout box = cardBox();
+        final String dev = audioDevice();
+        // how many bands this phone has
+        int n = 5, lo = -1500, hi = 1500;
+        int[] freqs = {60000, 230000, 910000, 3600000, 14000000};
+        try {
+            android.media.audiofx.Equalizer probe = eq != null ? eq : new android.media.audiofx.Equalizer(0, player != null ? player.getAudioSessionId() : 0);
+            n = probe.getNumberOfBands();
+            short[] r = probe.getBandLevelRange();
+            lo = r[0]; hi = r[1];
+            freqs = new int[n];
+            for (short b = 0; b < n; b++) freqs[b] = probe.getCenterFreq(b);
+            if (probe != eq) probe.release();
+        } catch (Exception ignored) { }
+        final int N = n, LO = lo, HI = hi;
+        final int[] F = freqs;
+        final Runnable[] fill = new Runnable[1];
+        fill[0] = () -> {
+            box.removeAllViews();
+            JSONObject cfg = eqFor(dev);
+            box.addView(label("Sound", t.ink, 20, true));
+            box.addView(label("For: " + dev + ". Each headset keeps its own settings.", t.mute, 13, false));
+            box.addView(section("Equalizer"));
+            box.addView(choiceRow(new CharSequence[]{"Off", "On"}, () -> cfg.optBoolean("on", false) ? 1 : 0, i -> {
+                try { cfg.put("on", i == 1); } catch (Exception ignored) { }
+                saveEq(dev, cfg); applyEq(); fill[0].run();
+            }));
+            if (cfg.optBoolean("on", false)) {
+                for (int row = 0; row < 2; row++) {
+                    final int base = row * 4;
+                    CharSequence[] names = new CharSequence[4];
+                    for (int j = 0; j < 4; j++) names[j] = EQ_NAMES[base + j];
+                    LinearLayout r = choiceRow(names, () -> cfg.optInt("preset", 0) - base, i -> {
+                        try {
+                            cfg.put("preset", base + i);
+                            if (base + i == 1 && cfg.optInt("bass", 0) == 0) cfg.put("bass", 600);
+                        } catch (Exception ignored) { }
+                        saveEq(dev, cfg); applyEq(); fill[0].run();
+                    });
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                    lp.setMargins(0, dp(8), 0, 0);
+                    box.addView(r, lp);
+                }
+                if (cfg.optInt("preset", 0) == 8) box.addView(label("Custom", t.acc, 13, true));
+                final SeekBar[] bars = new SeekBar[N];
+                for (int b = 0; b < N; b++) {
+                    LinearLayout row = new LinearLayout(this);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    int hz = F[b] / 1000;
+                    row.addView(label(hz >= 1000 ? (hz / 1000) + (hz % 1000 >= 100 ? "." + (hz % 1000) / 100 : "") + " kHz" : hz + " Hz", t.mute, 12, false),
+                            new LinearLayout.LayoutParams(dp(62), -2));
+                    SeekBar sb = new SeekBar(this);
+                    sb.setMax(HI - LO);
+                    sb.setProgress(bandLevel(cfg, b, N) - LO);
+                    sb.getProgressDrawable().setTint(t.acc);
+                    sb.getThumb().setTint(t.acc);
+                    bars[b] = sb;
+                    row.addView(sb, new LinearLayout.LayoutParams(0, -2, 1f));
+                    box.addView(row);
+                    sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                        @Override public void onProgressChanged(SeekBar s2, int pr, boolean u) { }
+                        @Override public void onStartTrackingTouch(SeekBar s2) { }
+                        @Override public void onStopTrackingTouch(SeekBar s2) {
+                            try {
+                                JSONArray lv = new JSONArray();
+                                for (SeekBar x : bars) lv.put(x.getProgress() + LO);
+                                cfg.put("levels", lv);
+                                cfg.put("preset", 8);
+                            } catch (Exception ignored) { }
+                            saveEq(dev, cfg); applyEq(); fill[0].run();
+                        }
+                    });
+                }
+                LinearLayout brow = new LinearLayout(this);
+                brow.setGravity(Gravity.CENTER_VERTICAL);
+                brow.addView(label("Bass", t.ink, 13, true), new LinearLayout.LayoutParams(dp(62), -2));
+                SeekBar bs = new SeekBar(this);
+                bs.setMax(1000);
+                bs.setProgress(cfg.optInt("bass", 0));
+                bs.getProgressDrawable().setTint(t.acc2);
+                bs.getThumb().setTint(t.acc2);
+                brow.addView(bs, new LinearLayout.LayoutParams(0, -2, 1f));
+                box.addView(brow);
+                bs.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    @Override public void onProgressChanged(SeekBar s2, int pr, boolean u) { }
+                    @Override public void onStartTrackingTouch(SeekBar s2) { }
+                    @Override public void onStopTrackingTouch(SeekBar s2) {
+                        try { cfg.put("bass", s2.getProgress()); } catch (Exception ignored) { }
+                        saveEq(dev, cfg); applyEq();
+                    }
+                });
+            }
+            box.addView(section("Songs fade into each other"));
+            int[] secs = {0, 2, 4, 8};
+            int curF = prefs.getInt("fade_secs", 4);
+            int pick = 0;
+            for (int i = 0; i < secs.length; i++) if (secs[i] == curF) pick = i;
+            final int fp = pick;
+            box.addView(choiceRow(new CharSequence[]{"Off", "2 s", "4 s", "8 s"}, () -> fp, i -> prefs.edit().putInt("fade_secs", secs[i]).apply()));
+            Button sys = pill("Phone's own equalizer", false);
+            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, dp(44));
+            sl.setMargins(0, dp(14), 0, 0);
+            box.addView(sys, sl);
+            sys.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); openEqualizer(); });
+        };
+        fill[0].run();
+        dlg[0] = showCard(box);
+    }
+
+    // ---------- lyrics: found online once, then saved so they work offline ----------
+    final Set<String> lyricsBusy = new HashSet<>();
+    List<long[]> lrcTimes;   // start time of each line
+    List<String> lrc;        // synced lines (null = plain lyrics)
+    int lrcIdx = -1;
+
+    static String pickLyrics(JSONObject o) {
+        if (o == null) return null;
+        String sy = o.isNull("syncedLyrics") ? "" : o.optString("syncedLyrics", "");
+        if (!sy.trim().isEmpty()) return sy.trim();
+        String pl = o.isNull("plainLyrics") ? "" : o.optString("plainLyrics", "");
+        return pl.trim().isEmpty() ? null : pl.trim();
+    }
+
+    void fetchLyrics(Song s, boolean manual) {
+        if (s == null) return;
+        final String key = editKey(s);
+        if (!manual) {
+            if (!prefs.getBoolean("auto_lyrics", true) || !lyricsOf(s).trim().isEmpty()) return;
+            if (prefs.getStringSet("lyr_miss", new HashSet<>()).contains(key)) return;
+        }
+        if (!lyricsBusy.add(key)) return;
+        if (manual) toast("Looking for lyrics…");
+        pool.execute(() -> {
+            String found = null;
+            boolean reached = false;
+            try {
+                String artist = s.artist == null || s.artist.equals("Unknown artist") ? "" : s.artist;
+                if (!artist.isEmpty()) {
+                    try {
+                        found = pickLyrics(new JSONObject(httpGet("https://lrclib.net/api/get?track_name=" + java.net.URLEncoder.encode(s.title, "UTF-8")
+                                + "&artist_name=" + java.net.URLEncoder.encode(artist, "UTF-8") + (s.duration > 0 ? "&duration=" + s.duration / 1000 : ""))));
+                        reached = true;
+                    } catch (java.io.FileNotFoundException nf) { reached = true; }
+                }
+                if (found == null) {
+                    JSONArray r = new JSONArray(httpGet("https://lrclib.net/api/search?q=" + java.net.URLEncoder.encode(cleanQuery(s), "UTF-8")));
+                    reached = true;
+                    for (int i = 0; i < r.length() && found == null; i++) {
+                        JSONObject o = r.getJSONObject(i);
+                        double d = o.optDouble("duration", 0);
+                        if (s.duration > 0 && d > 0 && Math.abs(d - s.duration / 1000.0) > 10) continue;
+                        found = pickLyrics(o);
+                    }
+                }
+            } catch (Exception ignored) { }
+            final String f = found;
+            final boolean net = reached;
+            handler.post(() -> {
+                lyricsBusy.remove(key);
+                if (f != null) {
+                    try { JSONObject o = lyricsStore(); o.put(key, f); prefs.edit().putString("lyrics", o.toString()).apply(); } catch (Exception ignored) { }
+                    if (manual) { toast("Lyrics found ✓"); npLyrics = true; }
+                    Song c = cur();
+                    if (c != null && editKey(c).equals(key)) refreshNowPlaying();
+                } else {
+                    if (net) {
+                        Set<String> miss = new HashSet<>(prefs.getStringSet("lyr_miss", new HashSet<>()));
+                        miss.add(key);
+                        prefs.edit().putStringSet("lyr_miss", miss).apply();
+                    }
+                    if (manual) { toast(net ? "No lyrics found online. You can type them in." : "No internet. Try again later."); if (net) editLyrics(); }
+                }
+            });
+        });
+    }
+
+    /** Lyrics with times like [01:23.45] scroll along with the song. */
+    void showLyrics(Song s, boolean lyr) {
+        lrc = null; lrcTimes = null; lrcIdx = -1;
+        String txt = lyr ? lyricsOf(s) : "";
+        if (txt.contains("[") && txt.matches("(?s).*\\[\\d+:\\d+.*")) {
+            List<String> lines = new ArrayList<>();
+            List<long[]> times = new ArrayList<>();
+            java.util.regex.Pattern tp = java.util.regex.Pattern.compile("\\[(\\d+):(\\d+(?:[.:]\\d+)?)\\]");
+            for (String line : txt.split("\n")) {
+                java.util.regex.Matcher m = tp.matcher(line);
+                List<Long> ts = new ArrayList<>();
+                int end = 0;
+                while (m.find() && m.start() == end) {
+                    ts.add((long) (Integer.parseInt(m.group(1)) * 60000 + Double.parseDouble(m.group(2).replace(':', '.')) * 1000));
+                    end = m.end();
+                }
+                if (ts.isEmpty()) continue;
+                String words = line.substring(end).trim();
+                for (Long tm : ts) { times.add(new long[]{tm}); lines.add(words.isEmpty() ? "♪" : words); }
+            }
+            // in time order
+            List<Integer> order = new ArrayList<>();
+            for (int i = 0; i < lines.size(); i++) order.add(i);
+            Collections.sort(order, (x, y) -> Long.compare(times.get(x)[0], times.get(y)[0]));
+            if (!order.isEmpty()) {
+                lrc = new ArrayList<>(); lrcTimes = new ArrayList<>();
+                for (int i : order) { lrc.add(lines.get(i)); lrcTimes.add(times.get(i)); }
+                syncLyrics(true);
+                return;
+            }
+        }
+        npLyricsText.setText(txt);
+    }
+
+    void syncLyrics(boolean force) {
+        if (lrc == null || npLyricsText == null) return;
+        int pos = 0;
+        try { if (player != null) pos = player.getCurrentPosition(); } catch (Exception ignored) { }
+        int idx = -1;
+        for (int i = 0; i < lrcTimes.size(); i++) if (lrcTimes.get(i)[0] <= pos + 300) idx = i; else break;
+        if (idx == lrcIdx && !force) return;
+        lrcIdx = idx;
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        int curStart = 0;
+        for (int i = 0; i < lrc.size(); i++) {
+            int st = sb.length();
+            sb.append(lrc.get(i));
+            boolean on = i == idx;
+            if (on) curStart = st;
+            sb.setSpan(new android.text.style.ForegroundColorSpan(on ? t.ink : withAlpha(t.ink, i < idx ? 90 : 130)), st, sb.length(), 0);
+            if (on) sb.setSpan(new android.text.style.RelativeSizeSpan(1.18f), st, sb.length(), 0);
+            sb.append("\n");
+        }
+        npLyricsText.setText(sb);
+        final int cs = curStart;
+        npLyricsText.post(() -> {
+            android.text.Layout l = npLyricsText.getLayout();
+            if (l == null || npLyricsBox == null) return;
+            int y = l.getLineTop(l.getLineForOffset(cs)) + npLyricsText.getPaddingTop() - npLyricsBox.getHeight() / 3;
+            npLyricsBox.smoothScrollTo(0, Math.max(0, y));
+        });
     }
 
     // ---------- lyrics ----------
@@ -3608,6 +4279,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     covers.put(f.getName(), android.util.Base64.encodeToString(d, android.util.Base64.NO_WRAP));
                 }
                 root.put("covers", covers);
+                JSONObject keys = new JSONObject();
+                try { for (Song x : new ArrayList<>(all)) keys.put(String.valueOf(x.id), editKey(x)); } catch (Exception ignored) { }
+                root.put("keys", keys);
                 try (java.io.OutputStream out = getContentResolver().openOutputStream(dest, "wt")) {
                     out.write(root.toString().getBytes("UTF-8"));
                 }
@@ -3796,6 +4470,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 if (keepRoot != null) ed.putString("song_root", keepRoot);
                 ed.putLong("backup_last", keepLast);
                 ed.putBoolean("backup_asked", true);
+                JSONObject idKeys = root.optJSONObject("keys");
+                if (idKeys != null) ed.putString("restore_keys", idKeys.toString());
                 ed.commit();
                 JSONObject covers = root.optJSONObject("covers");
                 if (covers != null) {
@@ -4336,9 +5012,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         long blinkAt = 0, startNs = System.nanoTime(), lastNs = 0, jumpNs = 0;
         ValueAnimator anim;
 
+        String hat = "none", outfit = "none";
+        float grow = 1f;
+
         PetView(Context c, String kind) {
             super(c);
             this.kind = kind;
+            dress();
             setOnClickListener(v -> {
                 jumpNs = System.nanoTime();
                 if (fx()) heartBurst(this, t.acc, false);
@@ -4372,6 +5052,14 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             super.onDetachedFromWindow();
         }
 
+        /** Your own pet (same animal) wears what you picked in its wardrobe. */
+        void dress() {
+            PetCare pc = new PetCare(getContext());
+            if (pc.adopted && pc.alive && pc.kind.equals(kind)) { hat = pc.hat(); outfit = pc.outfit(); grow = pc.stageScale(); }
+            else { hat = "none"; outfit = "none"; grow = 1f; }
+            invalidate();
+        }
+
         final PetArt art = new PetArt();
         float u;
         float X(float v) { return v * u; }
@@ -4395,6 +5083,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             float s0 = 0.72f, ox = size * (1 - s0) / 2f, oy = size * (1 - s0);
             art.u = u;
             art.dirty = dirty;
+            art.hat = hat; art.outfit = outfit; art.scale = grow;
             art.oval(c, 30, 92, 70, 98, withAlpha(Color.BLACK, 55));
             c.save();
             c.translate(ox, oy - X(hop));
@@ -4486,8 +5175,32 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             box.addView(head);
             TextView meta = label("", t.mute, 12, false);
             box.addView(meta);
+            LinearLayout lvRow = new LinearLayout(this);
+            lvRow.setGravity(Gravity.CENTER_VERTICAL);
+            lvRow.setPadding(0, dp(6), 0, dp(6));
+            TextView lvText = label("", t.acc, 13, true);
+            lvRow.addView(lvText, new LinearLayout.LayoutParams(0, -2, 1f));
+            Button wardrobe = pill(icText(R.drawable.g_crown, "Wardrobe"), false);
+            wardrobe.setTextSize(13);
+            wardrobe.setPadding(dp(12), 0, dp(12), 0);
+            lvRow.addView(wardrobe, new LinearLayout.LayoutParams(-2, dp(38)));
+            box.addView(lvRow);
+            android.widget.ProgressBar xpBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            xpBar.setMax(100);
+            xpBar.setProgressTintList(android.content.res.ColorStateList.valueOf(t.acc));
+            box.addView(xpBar, new LinearLayout.LayoutParams(-1, dp(6)));
+            // its room, decorated with the gifts it gave you
+            FrameLayout roomBox = new FrameLayout(this);
+            roomBox.setBackground(round(t.card, 20));
+            roomBox.setClipToOutline(true);
+            RoomView room = new RoomView(this);
+            roomBox.addView(room, new FrameLayout.LayoutParams(-1, -1));
             PetView big = new PetView(this, pet.kind);
-            box.addView(big, new LinearLayout.LayoutParams(-1, dp(170)));
+            FrameLayout.LayoutParams bpl = new FrameLayout.LayoutParams(dp(170), dp(170), Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+            roomBox.addView(big, bpl);
+            LinearLayout.LayoutParams rbl = new LinearLayout.LayoutParams(-1, dp(190));
+            rbl.setMargins(0, dp(8), 0, dp(4));
+            box.addView(roomBox, rbl);
             TextView status = label("", t.ink, 15, true);
             status.setGravity(Gravity.CENTER);
             box.addView(status);
@@ -4536,6 +5249,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 streak.setText(icText(R.drawable.ic_auto, "Streak " + c.streak));
                 meta.setText("Age " + c.ageDays() + " day" + (c.ageDays() == 1 ? "" : "s") + "  ·  " + c.loveLevel() + "  ·  best streak " + c.best);
                 btn[5].setText(icText(R.drawable.g_moon, c.asleep ? "Wake up" : "Sleep"));
+                int lvl = c.level();
+                lvText.setText("Level " + lvl + "  ·  " + c.stageName() + (lvl < 12 ? "  ·  " + Math.max(0, PetCare.xpFor(lvl + 1) - c.xp()) + " to level " + (lvl + 1) : "  ·  max level!"));
+                xpBar.setProgress(lvl >= 12 ? 100 : (int) (100f * (c.xp() - PetCare.xpFor(lvl)) / Math.max(1, PetCare.xpFor(lvl + 1) - PetCare.xpFor(lvl))));
+                big.dress();
+                room.night = c.asleep || java.time.LocalTime.now().getHour() >= 21 || java.time.LocalTime.now().getHour() < 7;
+                room.invalidate();
                 big.forceSleep = c.asleep;
                 big.dirty = c.dirty();
                 careSad = c.sad();
@@ -4554,6 +5273,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 PetWidget.push(this);
             };
             show.run();
+            wardrobe.setOnClickListener(v -> showWardrobe(show));
             java.util.function.Function<PetCare, String>[] acts = new java.util.function.Function[]{
                     (java.util.function.Function<PetCare, String>) PetCare::feed,
                     (java.util.function.Function<PetCare, String>) PetCare::play,
@@ -4565,8 +5285,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 final int k = i;
                 btn[i].setOnClickListener(v -> {
                     PetCare c = new PetCare(this);
-                    int before = c.streak;
+                    int before = c.streak, lvBefore = c.level();
                     toast(acts[k].apply(c));
+                    if (c.level() > lvBefore) {
+                        String un = c.unlocksAt(c.level());
+                        handler.postDelayed(() -> {
+                            confetti();
+                            toast(c.name + " grew to level " + c.level() + "!" + (un.isEmpty() ? "" : " New in the wardrobe: " + un));
+                        }, 700);
+                    }
                     if (k != 5) big.jumpNs = System.nanoTime();
                     if (k == 0 && c.streak > before) confetti();
                     else if (k == 3) heartBurst(v, 0xFFFF4F6D, false);
@@ -4581,6 +5308,107 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         dlg[0] = new AlertDialog.Builder(this).setView(sc).create();
         dlg[0].show();
         if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    }
+
+    /** Pick a hat and an outfit; more unlock as your pet levels up. */
+    void showWardrobe(Runnable after) {
+        final AlertDialog[] dlg = new AlertDialog[1];
+        LinearLayout box = cardBox();
+        final Runnable[] fill = new Runnable[1];
+        fill[0] = () -> {
+            box.removeAllViews();
+            PetCare pc = new PetCare(this);
+            box.addView(label(pc.name + "'s wardrobe", t.ink, 20, true));
+            box.addView(label("Level " + pc.level() + ". Look after " + pc.name + " every day to level up and unlock more.", t.mute, 13, false));
+            FrameLayout pv = new FrameLayout(this);
+            pv.addView(new PetView(this, pc.kind), new FrameLayout.LayoutParams(dp(130), dp(130), Gravity.CENTER));
+            box.addView(pv, new LinearLayout.LayoutParams(-1, dp(136)));
+            for (int part = 0; part < 2; part++) {
+                boolean hats = part == 0;
+                String[] ids = hats ? PetCare.HATS : PetCare.OUTFITS, names = hats ? PetCare.HAT_NAMES : PetCare.OUTFIT_NAMES;
+                int[] lv = hats ? PetCare.HAT_LVL : PetCare.OUTFIT_LVL;
+                String cur = hats ? pc.hat() : pc.outfit();
+                box.addView(section(hats ? "Hats" : "Outfits"));
+                LinearLayout row = null;
+                for (int i = 0; i < ids.length; i++) {
+                    if (i % 3 == 0) { row = new LinearLayout(this); row.setPadding(0, 0, 0, dp(6)); box.addView(row); }
+                    boolean open = lv[i] <= pc.level(), on = ids[i].equals(cur);
+                    Button b = pill(open ? names[i] : names[i] + "\nLevel " + lv[i], on);
+                    b.setTextSize(12);
+                    b.setPadding(dp(2), 0, dp(2), 0);
+                    if (!on) b.setBackground(round(withAlpha(t.ink, open ? 18 : 8), 18));
+                    if (!open) b.setTextColor(t.mute);
+                    final int k = i;
+                    b.setOnClickListener(v -> {
+                        if (!open) { toast("Unlocks at level " + lv[k]); return; }
+                        if (hats) pc.setHat(ids[k]); else pc.setOutfit(ids[k]);
+                        PetWidget.push(this);
+                        fill[0].run();
+                        if (after != null) after.run();
+                    });
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+                    lp.setMargins(i % 3 == 0 ? 0 : dp(6), 0, 0, 0);
+                    row.addView(b, lp);
+                }
+                for (int i = ids.length % 3; i != 0 && i < 3; i++) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+            }
+        };
+        fill[0].run();
+        dlg[0] = showCard(box);
+    }
+
+    /** The pet's little room: a window, a shelf and every kind of gift it has given you. */
+    class RoomView extends View {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        boolean night = false;
+        RoomView(Context c) { super(c); }
+
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            if (w <= 0) return;
+            float floor = h * 0.72f;
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(new android.graphics.LinearGradient(0, 0, 0, floor, night ? 0xFF2E2950 : 0xFFFFE9D6, night ? 0xFF1E1A38 : 0xFFFFD8BE, android.graphics.Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, w, floor, p);
+            p.setShader(null);
+            p.setColor(night ? 0xFF5A3E2B : 0xFFC08A5A);
+            c.drawRect(0, floor, w, h, p);
+            p.setColor(night ? 0xFF4A3323 : 0xFFA9744A);
+            for (int i = 1; i < 6; i++) c.drawRect(i * w / 6f, floor, i * w / 6f + dp(1), h, p);
+            // window
+            float wx = w * 0.06f, wy = h * 0.1f, ww = w * 0.24f, wh = h * 0.36f;
+            p.setColor(0xFFFFFFFF);
+            c.drawRoundRect(wx - dp(3), wy - dp(3), wx + ww + dp(3), wy + wh + dp(3), dp(6), dp(6), p);
+            p.setColor(night ? 0xFF101433 : 0xFF8FD3FF);
+            c.drawRoundRect(wx, wy, wx + ww, wy + wh, dp(4), dp(4), p);
+            p.setColor(night ? 0xFFFFF3B0 : 0xFFFFE066);
+            c.drawCircle(wx + ww * 0.7f, wy + wh * 0.32f, wh * 0.16f, p);
+            if (night) { p.setColor(0xFF101433); c.drawCircle(wx + ww * 0.62f, wy + wh * 0.27f, wh * 0.14f, p); }
+            p.setColor(0xFFFFFFFF);
+            c.drawRect(wx + ww / 2f - dp(1), wy, wx + ww / 2f + dp(1), wy + wh, p);
+            c.drawRect(wx, wy + wh / 2f - dp(1), wx + ww, wy + wh / 2f + dp(1), p);
+            // shelf
+            p.setColor(night ? 0xFF6B4A32 : 0xFF8D5B35);
+            c.drawRoundRect(w * 0.7f, h * 0.36f, w * 0.97f, h * 0.36f + dp(5), dp(2), dp(2), p);
+            // rug
+            p.setColor(withAlpha(t.acc, 120));
+            c.drawOval(w * 0.3f, floor + (h - floor) * 0.25f, w * 0.7f, h * 0.98f, p);
+            // the gifts
+            PetCare pc = new PetCare(getContext());
+            float[][] spots = {{0.47f, 0.22f}, {0.18f, 0.28f}, {0.09f, 0.82f}, {0.77f, 0.3f}, {0.9f, 0.3f}, {0.9f, 0.84f}, {0.6f, 0.14f}, {0.36f, 0.12f}};
+            float sz = Math.min(w, h) * 0.15f;
+            for (int g = 0; g < PetCare.GIFTS.length && g < spots.length; g++) {
+                if (pc.giftCount(g) == 0) continue;
+                android.graphics.drawable.Drawable d = getContext().getDrawable(giftIcon(g));
+                if (d == null) continue;
+                d = d.mutate();
+                d.setTint(PetCare.GIFT_COLORS[g]);
+                float cx = w * spots[g][0], cy = h * spots[g][1];
+                d.setBounds((int) (cx - sz / 2), (int) (cy - sz / 2), (int) (cx + sz / 2), (int) (cy + sz / 2));
+                d.draw(c);
+            }
+            if (night) { p.setColor(0x33000022); c.drawRect(0, 0, w, h, p); }
+        }
     }
 
     static int giftIcon(int g) {
@@ -5796,7 +6624,22 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 if (cur() != null && s.id == cur().id && player != null) toggle(); else playList(shown, pos);
             });
             listView.setOnItemLongClickListener((parent, view, pos, id) -> { songMenu(shown.get(pos)); return true; });
-            content.addView(listView);
+            homeBox = null;
+            if (m == SONGS) {
+                LinearLayout wrap = new LinearLayout(this);
+                wrap.setOrientation(LinearLayout.VERTICAL);
+                boolean home = prefs.getBoolean("home_view", true);
+                LinearLayout tabs = choiceRow(new CharSequence[]{"Home", "All songs"}, () -> prefs.getBoolean("home_view", true) ? 0 : 1, i -> {
+                    prefs.edit().putBoolean("home_view", i == 0).apply();
+                    refreshList();
+                });
+                tabs.setPadding(dp(12), dp(2), dp(12), dp(6));
+                wrap.addView(tabs);
+                homeBox = buildHome();
+                wrap.addView(homeBox, new LinearLayout.LayoutParams(-1, 0, 1f));
+                wrap.addView(listView, new LinearLayout.LayoutParams(-1, 0, 1f));
+                content.addView(wrap);
+            } else content.addView(listView);
         } else if (m == ALBUMS) {
             listView = newGrid(2);
             animateList(listView);
@@ -6219,7 +7062,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             n.setEllipsize(TextUtils.TruncateAt.END);
             n.setPadding(0, dp(8), 0, 0);
             card.addView(n);
-            card.addView(label(songs.size() + (songs.size() == 1 ? " song" : " songs") + (a.user ? "  ·  yours" : a.creator ? "  ·  creator" : "  ·  style"), t.mute, 13, false));
+            card.addView(label(songs.size() + (songs.size() == 1 ? " song" : " songs") + (a.smart ? "  ·  smart" : a.user ? "  ·  yours" : a.creator ? "  ·  creator" : "  ·  style"), t.mute, 13, false));
             return card;
         }
     }
@@ -6236,6 +7079,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         sub.setPadding(0, 0, 0, dp(10));
         box.addView(sub);
         String[][] games = {
+                {"wrapped", "Your Wrapped", "DJ Byte counts down your top songs, compliments your taste and guesses your age.", "wrapped"},
                 {"music", "Guess the Song", "Hear a short clip of one of your songs and pick the right title.", "guess"},
                 {"grid", "Memory Match", "Flip the cards and find all the pairs in as few moves as you can.", "memory"},
                 {"chess", "Chess", "Play a friend on another phone, over the internet, or on this phone.", "chess"},
@@ -6246,7 +7090,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             card.setGravity(Gravity.CENTER_VERTICAL);
             card.setPadding(dp(14), dp(14), dp(14), dp(14));
             card.setBackground(round(t.card, 20));
-            TextView icon = label(ic(g[0].equals("music") ? R.drawable.ic_music : g[0].equals("grid") ? R.drawable.ic_grid
+            TextView icon = label(ic(g[0].equals("wrapped") ? R.drawable.ic_auto : g[0].equals("music") ? R.drawable.ic_music : g[0].equals("grid") ? R.drawable.ic_grid
                     : g[0].equals("chess") ? R.drawable.ic_chess : g[0].equals("pet") ? R.drawable.n_heart_on : R.drawable.ic_games), Color.WHITE, 26, true);
             icon.setGravity(Gravity.CENTER);
             icon.setBackground(grad(t.acc2, t.acc, 16));
@@ -6274,7 +7118,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     texts.addView(st);
                 }
                 card.setOnClickListener(v -> showPetCare());
-            } else card.setOnClickListener(v -> openGame(g[3]));
+            } else if (g[3].equals("wrapped")) card.setOnClickListener(v -> new Wrapped(this).show());
+            else card.setOnClickListener(v -> openGame(g[3]));
             bounce(card);
         }
         return sv;

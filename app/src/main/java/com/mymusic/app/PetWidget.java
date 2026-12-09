@@ -60,7 +60,8 @@ public class PetWidget extends AppWidgetProvider {
         int px = (int) (120 * c.getResources().getDisplayMetrics().density);
         boolean night = java.time.LocalTime.now().getHour() >= 23 || java.time.LocalTime.now().getHour() < 7;
         v.setImageViewBitmap(R.id.p_pet, PetArt.bitmap(px, pet.kind, pet.adopted && !pet.alive,
-                pet.alive && (pet.asleep || (night && !pet.sad())), pet.sad(), pet.happyNow(), pet.dirty()));
+                pet.alive && (pet.asleep || (night && !pet.sad())), pet.sad(), pet.happyNow(), pet.dirty(),
+                pet.alive ? pet.hat() : "none", pet.alive ? pet.outfit() : "none", pet.adopted ? pet.stageScale() : 1f));
         v.setTextViewText(R.id.p_name, pet.adopted ? pet.name : "My pet");
         v.setTextViewText(R.id.p_streak, pet.adopted && pet.alive ? "Streak " + pet.streak + (pet.best > pet.streak ? "  ·  best " + pet.best : "") : "");
         v.setTextViewText(R.id.p_status, pet.status());

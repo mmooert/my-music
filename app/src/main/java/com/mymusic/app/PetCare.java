@@ -216,6 +216,37 @@ final class PetCare {
 
     int giftCount(int g) { return sp.getInt("gift_" + GIFTS[g], 0); }
 
+    // ---------- levels, hats and outfits ----------
+    static final String[] HATS = {"none", "bow", "cap", "headphones", "party", "flowers", "crown", "wizard"};
+    static final String[] HAT_NAMES = {"None", "Bow", "Cap", "Headphones", "Party hat", "Flower crown", "Crown", "Wizard hat"};
+    static final int[] HAT_LVL = {1, 2, 3, 4, 5, 6, 8, 10};
+    static final String[] OUTFITS = {"none", "scarf", "bowtie", "glasses", "cape", "sunglasses"};
+    static final String[] OUTFIT_NAMES = {"None", "Scarf", "Bow tie", "Glasses", "Cape", "Sunglasses"};
+    static final int[] OUTFIT_LVL = {1, 3, 5, 6, 7, 9};
+
+    /** Care you've given plus your streak. */
+    int xp() { return love + streak * 2; }
+    int level() { return Math.min(12, 1 + (int) Math.sqrt(xp() / 4.0)); }
+    static int xpFor(int lvl) { return (lvl - 1) * (lvl - 1) * 4; }
+    String stageName() { int l = level(); return l <= 2 ? "Baby" : l <= 4 ? "Young" : "Grown-up"; }
+    /** It grows bigger as it levels up. */
+    float stageScale() { int l = level(); return l <= 2 ? 0.8f : l <= 4 ? 0.9f : 1f; }
+
+    static int indexOf(String[] a, String v) { for (int i = 0; i < a.length; i++) if (a[i].equals(v)) return i; return -1; }
+
+    String hat() { int i = indexOf(HATS, sp.getString("hat", "none")); return i > 0 && HAT_LVL[i] <= level() ? HATS[i] : "none"; }
+    String outfit() { int i = indexOf(OUTFITS, sp.getString("outfit", "none")); return i > 0 && OUTFIT_LVL[i] <= level() ? OUTFITS[i] : "none"; }
+    void setHat(String h) { sp.edit().putString("hat", h).apply(); }
+    void setOutfit(String o) { sp.edit().putString("outfit", o).apply(); }
+
+    /** Things that unlock at exactly this level. */
+    String unlocksAt(int lvl) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 1; i < HATS.length; i++) if (HAT_LVL[i] == lvl) b.append(b.length() > 0 ? ", " : "").append(HAT_NAMES[i]);
+        for (int i = 1; i < OUTFITS.length; i++) if (OUTFIT_LVL[i] == lvl) b.append(b.length() > 0 ? ", " : "").append(OUTFIT_NAMES[i]);
+        return b.toString();
+    }
+
     String loveLevel() {
         if (love < 10) return "New friends";
         if (love < 30) return "Good friends";

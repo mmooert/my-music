@@ -12,6 +12,8 @@ final class PetArt {
     final Path path = new Path();
     float u; // one unit = 1/100 of the drawing
     boolean dirty = false; // needs a bath: muddy spots
+    String hat = "none", outfit = "none"; // unlocked by levelling up
+    float scale = 1f;                     // grows with its level
 
     static final int INK = 0xFF2B2B33;
 
@@ -51,6 +53,20 @@ final class PetArt {
      */
     void draw(Canvas c, float size, String kind, boolean dancing, boolean closed, boolean sad, float beat, float wag) {
         u = size / 100f;
+        c.save();
+        if (scale != 1f) c.scale(scale, scale, X(50), X(97));
+        // where things go on each animal: head top, neck, eye height, eye x's, head half-width
+        float top, neck, ey, ex1, ex2, hw;
+        switch (kind) {
+            case "dog": top = 15; neck = 62; ey = 36; ex1 = 40; ex2 = 60; hw = 26; break;
+            case "frog": top = 17; neck = 69; ey = 30; ex1 = 34; ex2 = 66; hw = 31; break;
+            case "penguin": top = 19; neck = 50; ey = 33; ex1 = 42; ex2 = 58; hw = 27; break;
+            default: top = 14; neck = 63; ey = 38; ex1 = 40; ex2 = 60; hw = 27;
+        }
+        if (outfit.equals("cape")) {
+            path.reset(); path.moveTo(X(34), X(neck)); path.lineTo(X(66), X(neck)); path.lineTo(X(80), X(95)); path.lineTo(X(20), X(95)); path.close();
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFFD32F2F); c.drawPath(path, p);
+        }
         switch (kind) {
             case "dog": dog(c, dancing, closed, sad, beat, wag); break;
             case "frog": frog(c, dancing, closed, sad, beat); break;
@@ -61,6 +77,79 @@ final class PetArt {
             oval(c, 34, 66, 42, 72, 0x99694A2B); oval(c, 56, 76, 66, 82, 0x99694A2B); oval(c, 44, 30, 50, 35, 0x88694A2B);
             circle(c, 80, 30, 1.8f, INK);
             line(c, 78, 28, 76, 25, 0.8f, 0x99FFFFFF); line(c, 82, 28, 84, 25, 0.8f, 0x99FFFFFF);
+        }
+        dress(c, kind, top, neck, ey, ex1, ex2, hw, closed);
+        c.restore();
+    }
+
+    void dress(Canvas c, String kind, float T, float N, float ey, float ex1, float ex2, float hw, boolean closed) {
+        float er = kind.equals("frog") ? 10 : 7;
+        switch (outfit) {
+            case "scarf":
+                p.setStyle(Paint.Style.FILL); p.setColor(0xFFE53935);
+                c.drawRoundRect(X(32), X(N - 3), X(68), X(N + 4), X(3), X(3), p);
+                c.drawRoundRect(X(56), X(N + 1), X(63), X(N + 15), X(2), X(2), p);
+                line(c, 57, N + 13, 62, N + 13, 1, 0xFFFFCDD2);
+                break;
+            case "bowtie":
+                tri(c, 50, N, 41, N - 5, 41, N + 5, 0xFF7E57C2); tri(c, 50, N, 59, N - 5, 59, N + 5, 0xFF7E57C2);
+                circle(c, 50, N, 2.2f, 0xFF5E35B1);
+                break;
+            case "glasses":
+                arc(c, ex1 - er, ey - er, ex1 + er, ey + er, 0, 360, 1.6f, INK);
+                arc(c, ex2 - er, ey - er, ex2 + er, ey + er, 0, 360, 1.6f, INK);
+                line(c, ex1 + er, ey, ex2 - er, ey, 1.6f, INK);
+                break;
+            case "sunglasses":
+                oval(c, ex1 - er, ey - er * 0.7f, ex1 + er, ey + er * 0.7f, 0xEE111111);
+                oval(c, ex2 - er, ey - er * 0.7f, ex2 + er, ey + er * 0.7f, 0xEE111111);
+                line(c, ex1 + er, ey - 1, ex2 - er, ey - 1, 1.8f, 0xFF111111);
+                line(c, ex1 - er * 0.5f, ey - er * 0.3f, ex1 - er * 0.1f, ey - er * 0.45f, 1, 0x88FFFFFF);
+                break;
+            default: break;
+        }
+        switch (hat) {
+            case "bow":
+                tri(c, 62, T + 3, 54, T - 4, 54, T + 10, 0xFFFF6FA5); tri(c, 62, T + 3, 70, T - 4, 70, T + 10, 0xFFFF6FA5);
+                circle(c, 62, T + 3, 2.5f, 0xFFE91E63);
+                break;
+            case "cap":
+                p.setStyle(Paint.Style.FILL); p.setColor(0xFF1E88E5);
+                c.drawArc(X(34), X(T - 9), X(66), X(T + 11), 180, 180, true, p);
+                oval(c, 52, T - 1, 78, T + 4, 0xFF1565C0);
+                circle(c, 50, T - 9, 1.8f, 0xFF1565C0);
+                break;
+            case "headphones":
+                arc(c, 50 - hw, T - 3, 50 + hw, T + 2 * (ey - T) + 10, 195, 150, 3.5f, 0xFF424242);
+                oval(c, 50 - hw - 5, ey - 6, 50 - hw + 5, ey + 9, 0xFFFF5252);
+                oval(c, 50 + hw - 5, ey - 6, 50 + hw + 5, ey + 9, 0xFFFF5252);
+                break;
+            case "party":
+                tri(c, 41, T + 3, 59, T + 3, 50, T - 20, 0xFF26C6DA);
+                line(c, 44, T - 3, 55, T - 6, 2, 0xFFFFEB3B); line(c, 46, T - 10, 53, T - 12, 2, 0xFFFF4081);
+                circle(c, 50, T - 20, 3, 0xFFFFEB3B);
+                break;
+            case "flowers": {
+                int[] cols = {0xFFFF8A80, 0xFFFFF176, 0xFFCE93D8, 0xFF80DEEA, 0xFFFFAB91};
+                for (int i = 0; i < 5; i++) {
+                    float fx = 32 + i * 9, fy = T + 3 - (float) Math.sin(Math.PI * i / 4) * 5;
+                    circle(c, fx, fy, 4, cols[i]); circle(c, fx, fy, 1.6f, 0xFFFFFFFF);
+                }
+                break;
+            }
+            case "crown":
+                path.reset();
+                path.moveTo(X(37), X(T + 3)); path.lineTo(X(37), X(T - 10)); path.lineTo(X(43.5f), X(T - 3)); path.lineTo(X(50), X(T - 14));
+                path.lineTo(X(56.5f), X(T - 3)); path.lineTo(X(63), X(T - 10)); path.lineTo(X(63), X(T + 3)); path.close();
+                p.setStyle(Paint.Style.FILL); p.setColor(0xFFFFC107); c.drawPath(path, p);
+                circle(c, 50, T - 2, 2, 0xFFE53935); circle(c, 42, T - 1, 1.5f, 0xFF29B6F6); circle(c, 58, T - 1, 1.5f, 0xFF29B6F6);
+                break;
+            case "wizard":
+                tri(c, 37, T + 3, 63, T + 3, 56, T - 28, 0xFF5E35B1);
+                oval(c, 30, T, 70, T + 7, 0xFF4527A0);
+                circle(c, 50, T - 8, 2.2f, 0xFFFFEB3B); circle(c, 55, T - 16, 1.4f, 0xFFFFEB3B);
+                break;
+            default: break;
         }
     }
 
@@ -156,9 +245,14 @@ final class PetArt {
     }
 
     static Bitmap bitmap(int px, String kind, boolean dead, boolean sleeping, boolean sad, boolean happy, boolean dirty) {
+        return bitmap(px, kind, dead, sleeping, sad, happy, dirty, "none", "none", 1f);
+    }
+
+    static Bitmap bitmap(int px, String kind, boolean dead, boolean sleeping, boolean sad, boolean happy, boolean dirty, String hat, String outfit, float scale) {
         Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
         PetArt a = new PetArt();
+        a.hat = hat; a.outfit = outfit; a.scale = scale * (hat.equals("none") ? 1f : 0.82f); // room for the hat
         a.dirty = dirty && !dead;
         if (dead) a.grave(c, px);
         else {
