@@ -38,6 +38,10 @@ public class MusicWidget extends AppWidgetProvider {
             if (ids != null && ids.length > 0) m.updateAppWidget(ids, build(c));
             int[] big = m.getAppWidgetIds(new ComponentName(c, CoverWidget.class));
             if (big != null && big.length > 0) m.updateAppWidget(big, buildCover(c));
+            int[] mini = m.getAppWidgetIds(new ComponentName(c, MiniWidget.class));
+            if (mini != null && mini.length > 0) m.updateAppWidget(mini, buildMini(c));
+            int[] bar = m.getAppWidgetIds(new ComponentName(c, BarWidget.class));
+            if (bar != null && bar.length > 0) m.updateAppWidget(bar, buildBar(c));
         } catch (Exception ignored) { }
     }
 
@@ -61,6 +65,43 @@ public class MusicWidget extends AppWidgetProvider {
         }
         v.setImageViewResource(R.id.c_play, alive && playing ? R.drawable.w_pause : R.drawable.w_play);
         v.setOnClickPendingIntent(R.id.c_root, alive ? svc(c, PlaybackService.TOGGLE, 41) : open(c, "autoplay", 42));
+        return v;
+    }
+
+    static RemoteViews buildMini(Context c) {
+        SharedPreferences sp = prefs(c);
+        boolean alive = PlaybackService.controller != null;
+        String t = title != null ? title : sp.getString("t", "My Music");
+        RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_mini);
+        v.setInt(R.id.m_bg, "setColorFilter", sp.getInt("acc", 0xFFFF4F6D));
+        v.setTextViewText(R.id.m_title, t);
+        Bitmap b = bigArt != null ? bigArt : art;
+        boolean show = alive && b != null;
+        if (show) v.setImageViewBitmap(R.id.m_cover, b);
+        v.setViewVisibility(R.id.m_cover, show ? android.view.View.VISIBLE : android.view.View.GONE);
+        v.setViewVisibility(R.id.m_record, show ? android.view.View.GONE : android.view.View.VISIBLE);
+        v.setImageViewResource(R.id.m_play, alive && playing ? R.drawable.w_pause : R.drawable.w_play);
+        v.setOnClickPendingIntent(R.id.m_play, alive ? svc(c, PlaybackService.TOGGLE, 61) : open(c, "autoplay", 62));
+        v.setOnClickPendingIntent(R.id.m_root, open(c, "player", 63));
+        return v;
+    }
+
+    static RemoteViews buildBar(Context c) {
+        SharedPreferences sp = prefs(c);
+        boolean alive = PlaybackService.controller != null;
+        String t = title != null ? title : sp.getString("t", "My Music");
+        String a = title != null ? artist : sp.getString("a", "Tap play to start");
+        RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_bar);
+        v.setInt(R.id.b_bg, "setColorFilter", sp.getInt("acc", 0xFFFF4F6D));
+        v.setTextViewText(R.id.b_title, t);
+        v.setTextViewText(R.id.b_artist, a);
+        if (alive && art != null) v.setImageViewBitmap(R.id.b_cover, art);
+        else v.setImageViewResource(R.id.b_cover, R.drawable.w_note);
+        v.setImageViewResource(R.id.b_play, alive && playing ? R.drawable.w_pause : R.drawable.w_play);
+        v.setOnClickPendingIntent(R.id.b_prev, alive ? svc(c, PlaybackService.PREV, 71) : open(c, "autoplay", 74));
+        v.setOnClickPendingIntent(R.id.b_play, alive ? svc(c, PlaybackService.TOGGLE, 72) : open(c, "autoplay", 75));
+        v.setOnClickPendingIntent(R.id.b_next, alive ? svc(c, PlaybackService.NEXT, 73) : open(c, "autoplay", 76));
+        v.setOnClickPendingIntent(R.id.b_now, open(c, "player", 77));
         return v;
     }
 

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/m_root" android:layout_width="match_parent" android:layout_height="match_parent">
+
+    <ImageView android:id="@+id/m_bg" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/w_bg" android:scaleType="fitXY" />
+    <ImageView android:id="@+id/m_record" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/w_record" android:scaleType="centerInside" android:padding="26dp" />
+    <ImageView android:id="@+id/m_cover" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="centerCrop" android:contentDescription="Cover" />
+    <ImageView android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/w_bottomshade" android:scaleType="fitXY" />
+    <TextView android:id="@+id/m_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="bottom" android:paddingStart="12dp" android:paddingEnd="52dp" android:paddingBottom="12dp"
+        android:textColor="#FFFFFFFF" android:textSize="13sp" android:textStyle="bold" android:maxLines="2"
+        android:ellipsize="end" android:shadowColor="#99000000" android:shadowRadius="6" android:text="My Music" />
+    <ImageView android:id="@+id/m_play" android:layout_width="40dp" android:layout_height="40dp"
+        android:layout_gravity="bottom|end" android:layout_margin="8dp" android:src="@drawable/w_play"
+        android:contentDescription="Play or pause" />
+</FrameLayout>

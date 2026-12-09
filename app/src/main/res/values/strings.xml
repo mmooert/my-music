@@ -2,4 +2,7 @@
 <resources>
     <string name="widget_desc">Now playing with play, skip, albums, shuffle, recently played and favorites</string>
     <string name="widget_cover_desc">Big cover of the song that is playing, with its name. Tap to play or pause.</string>
+    <string name="widget_pet_desc">Your pet: feed it and play with it every day to keep your streak, or it gets hungry.</string>
+    <string name="widget_mini_desc">Small cover of the song that is playing, with a play button.</string>
+    <string name="widget_bar_desc">Slim bar with the song name and previous, play and next.</string>
 </resources>

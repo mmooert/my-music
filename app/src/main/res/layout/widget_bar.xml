@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+
+    <ImageView android:id="@+id/b_bg" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/w_bg" android:scaleType="fitXY" />
+    <ImageView android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/w_shade" android:scaleType="fitXY" />
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="8dp" android:paddingEnd="6dp">
+        <ImageView android:id="@+id/b_cover" android:layout_width="40dp" android:layout_height="40dp"
+            android:background="@drawable/w_tile" android:scaleType="centerCrop" android:src="@drawable/w_note"
+            android:contentDescription="Cover" />
+        <LinearLayout android:id="@+id/b_now" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:orientation="vertical" android:paddingStart="10dp" android:paddingEnd="4dp">
+            <TextView android:id="@+id/b_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="#FFFFFFFF" android:textSize="14sp" android:textStyle="bold" android:maxLines="1"
+                android:ellipsize="end" android:text="My Music" />
+            <TextView android:id="@+id/b_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="#CCFFFFFF" android:textSize="12sp" android:maxLines="1" android:ellipsize="end"
+                android:text="Tap play to start" />
+        </LinearLayout>
+        <ImageView android:id="@+id/b_prev" android:layout_width="38dp" android:layout_height="38dp" android:padding="7dp"
+            android:src="@drawable/w_prev" android:contentDescription="Previous" />
+        <ImageView android:id="@+id/b_play" android:layout_width="42dp" android:layout_height="42dp" android:padding="6dp"
+            android:src="@drawable/w_play" android:contentDescription="Play or pause" />
+        <ImageView android:id="@+id/b_next" android:layout_width="38dp" android:layout_height="38dp" android:padding="7dp"
+            android:src="@drawable/w_next" android:contentDescription="Next" />
+    </LinearLayout>
+</FrameLayout>

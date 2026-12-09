@@ -120,7 +120,19 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             new Theme("Lavender (light)", "#F6F2FD", "#FFFFFF", "#23173A", "#7A6E91", "#7E57C2", "#EC407A", true),
             new Theme("Peach (light)", "#FFF5EE", "#FFFFFF", "#3A1F12", "#8F6D5C", "#F4511E", "#FFB300", true),
             new Theme("Bubblegum (light)", "#FFF0FA", "#FFFFFF", "#3A1030", "#93708A", "#E83FA6", "#8F7CFF", true),
+            new Theme("Synthwave", "#14061F", "#24103A", "#FFEAFE", "#B693C9", "#FF2E97", "#FFB02E", false),
+            new Theme("Matrix", "#040A05", "#0C1A0E", "#D9FFE0", "#6FA77A", "#00FF66", "#7CFF00", false),
+            new Theme("Blood moon", "#120404", "#260A0A", "#FFE8E8", "#B88787", "#D50000", "#FF6E40", false),
+            new Theme("Deep sea", "#020F17", "#08202E", "#E2F6FF", "#7FA7B8", "#00B8D4", "#1DE9B6", false),
+            new Theme("Aurora", "#06121A", "#0E2230", "#E8FFF8", "#86AFA6", "#00E5A0", "#B388FF", false),
+            new Theme("Royal", "#0D0B1F", "#1B1838", "#F3EEFF", "#A39CC8", "#FFD54F", "#7C4DFF", false),
+            new Theme("Graphite", "#121212", "#1E1E1E", "#F2F2F2", "#9E9E9E", "#E0E0E0", "#9E9E9E", false),
+            new Theme("Pumpkin", "#170D04", "#2B1808", "#FFF1E0", "#C2A07D", "#FF7A00", "#8BC34A", false),
+            new Theme("Sakura (light)", "#FFF5F8", "#FFFFFF", "#3A1424", "#9A7384", "#F06292", "#BA68C8", true),
+            new Theme("Lemonade (light)", "#FFFDE8", "#FFFFFF", "#2E2A10", "#8A8460", "#F9A825", "#43A047", true),
+            new Theme("Sky (light)", "#EEF5FF", "#FFFFFF", "#0F1E3A", "#6A7C99", "#2979FF", "#00BFA5", true),
     };
+
 
     /** Which look goes with each style folder (the same styles the auto-organizer uses). */
     static final Map<String, Integer> GENRE_THEMES = new HashMap<>();
@@ -306,6 +318,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             case "favs": setMode(FAVS); break;
             case "recent": setMode(RECENT); break;
             case "player": if (cur() != null && !npOpen) openNowPlaying(true); break;
+            case "pet": showPetCare(); break;
+            case "chess": setMode(GAMES); openGame("chess"); break;
             default: break;
         }
     }
@@ -402,12 +416,17 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     @Override
     protected void onStop() {
         super.onStop();
+        appVisible = false;
+        chessLive = false; // closed: the phone checks for chess moves in the background instead
+        if (chessStore().active() && chessStore().result().isEmpty()) ChessStore.schedule(this, true);
         try { if (videoPlayer != null && videoPlayer.isPlaying()) videoPlayer.pause(); } catch (Exception ignored) { }
     }
 
     @Override
     protected void onStart() {
         super.onStart();
+        appVisible = true;
+        if (chessStore().active()) { startChessNet(); chessLive = chessNet != null; }
         try { if (videoPlayer != null && videoReady && npOpen) videoPlayer.start(); } catch (Exception ignored) { }
     }
 
@@ -1877,7 +1896,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         updateEmpty();
         updateSession();
         refreshNowPlaying();
+        if (System.currentTimeMillis() - careChecked > 60_000) {
+            careChecked = System.currentTimeMillis();
+            PetCare pc = new PetCare(this);
+            careSad = pc.adopted && pc.sad();
+            PetWidget.push(this);
+        }
     }
+
+    long careChecked = 0;
 
     final Runnable ticker = new Runnable() {
         @Override public void run() {
@@ -1901,6 +1928,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (player != null) { player.release(); player = null; }
         stopVideo();
         stopPreview();
+        stopChessNet();
         if (updateReceiver != null) { try { unregisterReceiver(updateReceiver); } catch (Exception ignored) { } updateReceiver = null; }
         PlaybackService.controller = null;
         PlaybackService.stop(this);
@@ -3961,7 +3989,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     /** Hearts fly out of a button, like collecting a bonus in a game. */
-    void heartBurst(View from, int color) {
+    void heartBurst(View from, int color) { heartBurst(from, color, true); }
+
+    void heartBurst(View from, int color, boolean popIt) {
         if (!fx() || screen == null || from == null) return;
         int[] a = new int[2], b = new int[2];
         from.getLocationInWindow(a);
@@ -3979,7 +4009,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     .setDuration(650 + random.nextInt(250)).setInterpolator(new android.view.animation.DecelerateInterpolator())
                     .withEndAction(() -> screen.removeView(h)).start();
         }
-        pop(from);
+        if (popIt) pop(from);
     }
 
     /** Confetti rain across the screen (a song saved, songs sorted…). */
@@ -4018,6 +4048,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     // ---------- the dancing animal ----------
     static final String[] PETS = {"off", "cat", "dog", "frog", "penguin"};
+    /** The pet you look after is hungry or bored: the dancing animal looks worried too. */
+    boolean careSad = false;
     String pet() { return prefs.getString("pet", "cat"); }
 
     /** A little animal that dances while music plays and sleeps when it's paused. Tap it to make it jump. */
@@ -4034,7 +4066,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             this.kind = kind;
             setOnClickListener(v -> {
                 jumpNs = System.nanoTime();
-                if (fx()) heartBurst(this, t.acc);
+                if (fx()) heartBurst(this, t.acc, false);
             });
         }
 
@@ -4065,146 +4097,568 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             super.onDetachedFromWindow();
         }
 
-        float u; // one unit = 1/100 of the view
+        final PetArt art = new PetArt();
+        float u;
         float X(float v) { return v * u; }
 
-        void oval(Canvas c, float l, float tp, float r, float b, int col) { p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawOval(X(l), X(tp), X(r), X(b), p); }
-        void circle(Canvas c, float x, float y, float r, int col) { p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawCircle(X(x), X(y), X(r), p); }
-        void line(Canvas c, float x1, float y1, float x2, float y2, float w, int col) {
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(X(w)); p.setStrokeCap(Paint.Cap.ROUND); p.setColor(col);
-            c.drawLine(X(x1), X(y1), X(x2), X(y2), p);
-        }
-        void tri(Canvas c, float x1, float y1, float x2, float y2, float x3, float y3, int col) {
-            path.reset(); path.moveTo(X(x1), X(y1)); path.lineTo(X(x2), X(y2)); path.lineTo(X(x3), X(y3)); path.close();
-            p.setStyle(Paint.Style.FILL); p.setColor(col); c.drawPath(path, p);
-        }
-        void eyes(Canvas c, float lx, float rx, float y, float r, boolean asleep, boolean blink) {
-            if (asleep || blink) {
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(X(2.2f)); p.setStrokeCap(Paint.Cap.ROUND); p.setColor(0xFF2B2B33);
-                c.drawArc(X(lx - r), X(y - r), X(lx + r), X(y + r), 20, 140, false, p);
-                c.drawArc(X(rx - r), X(y - r), X(rx + r), X(y + r), 20, 140, false, p);
-            } else {
-                circle(c, lx, y, r, 0xFF2B2B33); circle(c, rx, y, r, 0xFF2B2B33);
-                circle(c, lx - r * 0.3f, y - r * 0.35f, r * 0.35f, Color.WHITE); circle(c, rx - r * 0.3f, y - r * 0.35f, r * 0.35f, Color.WHITE);
-            }
-        }
-
         @Override protected void onDraw(Canvas c) {
-            u = Math.min(getWidth(), getHeight()) / 100f;
+            float size = Math.min(getWidth(), getHeight());
+            u = size / 100f;
             if (u <= 0) return;
             boolean playing = isPlaying();
             float beat = (float) Math.abs(Math.sin(t0 * Math.PI * 2.1)); // about 126 bpm
-            float hop = playing ? beat * 9f : 0f;
-            hop += (float) Math.sin(jump * Math.PI) * 22f;
-            float tilt = playing ? (float) Math.sin(t0 * Math.PI * 1.05) * 9f : 0f;
+            float hop = playing ? beat * 6f : 0f;
+            hop += (float) Math.sin(jump * Math.PI) * 14f;
+            float tilt = playing ? (float) Math.sin(t0 * Math.PI * 1.05) * 7f : 0f;
             long now = System.currentTimeMillis();
             if (blinkAt == 0 || now > blinkAt + 160) { if (random.nextInt(220) == 0) blinkAt = now; }
             boolean blink = now - blinkAt < 160;
             boolean asleep = !playing && jump == 0;
+            float wag = playing ? (float) Math.sin(t0 * 9) * 10 : 2;
 
-            // shadow
-            oval(c, 24 + hop * 0.3f, 90, 76 - hop * 0.3f, 97, withAlpha(Color.BLACK, 60));
+            // drawn a bit smaller and sitting at the bottom, so jumps and dancing stay inside the box
+            float s0 = 0.72f, ox = size * (1 - s0) / 2f, oy = size * (1 - s0);
+            art.u = u;
+            art.oval(c, 30, 92, 70, 98, withAlpha(Color.BLACK, 55));
             c.save();
-            c.translate(0, -X(hop));
-            c.rotate(tilt, X(50), X(85));
-            switch (kind) {
-                case "dog": drawDog(c, playing, asleep, blink, beat); break;
-                case "frog": drawFrog(c, playing, asleep, blink, beat); break;
-                case "penguin": drawPenguin(c, playing, asleep, blink, beat); break;
-                default: drawCat(c, playing, asleep, blink, beat);
-            }
+            c.translate(ox, oy - X(hop));
+            c.rotate(tilt, size * s0 / 2f, size * s0 * 0.85f);
+            art.draw(c, size * s0, kind, playing, asleep || blink, careSad, beat, wag);
             c.restore();
 
-            // music notes while dancing, Zzz while asleep
             p.setStyle(Paint.Style.FILL);
             p.setTextAlign(Paint.Align.CENTER);
             if (playing) {
                 float k = (t0 * 0.7f) % 1f;
                 p.setColor(withAlpha(t.acc, (int) (255 * (1 - k))));
-                p.setTextSize(X(18));
-                c.drawText("♪", X(84 + k * 8), X(30 - k * 26), p);
+                p.setTextSize(X(16));
+                c.drawText("♪", X(86 - k * 4), X(34 - k * 20), p);
                 float k2 = (t0 * 0.7f + 0.5f) % 1f;
                 p.setColor(withAlpha(t.acc2, (int) (255 * (1 - k2))));
-                c.drawText("♫", X(14 - k2 * 6), X(38 - k2 * 26), p);
+                c.drawText("♫", X(14 + k2 * 4), X(40 - k2 * 20), p);
             } else if (asleep) {
                 float k = (t0 * 0.35f) % 1f;
                 p.setColor(withAlpha(t.ink, (int) (200 * (1 - k))));
-                p.setTextSize(X(14 + k * 8));
-                c.drawText("z", X(78 + k * 12), X(34 - k * 24), p);
+                p.setTextSize(X(13 + k * 6));
+                c.drawText("z", X(80 + k * 8), X(36 - k * 18), p);
+            }
+        }
+    }
+
+
+    // ---------- look after your pet (same animals as the dancing one) ----------
+    void showPetCare() {
+        PetCare pet = new PetCare(this);
+        final AlertDialog[] dlg = new AlertDialog[1];
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(18), dp(20), dp(12));
+        box.setBackground(round(t.card, 24));
+
+        if (!pet.adopted || !pet.alive) {
+            if (pet.adopted) {
+                ImageView g = new ImageView(this);
+                g.setImageBitmap(PetArt.bitmap(dp(120), pet.kind, true, false, false, false));
+                box.addView(g, new LinearLayout.LayoutParams(-1, dp(120)));
+                TextView dead = label(pet.name + " died because nobody fed it for too long.", t.ink, 16, true);
+                dead.setGravity(Gravity.CENTER);
+                dead.setPadding(0, dp(8), 0, dp(4));
+                box.addView(dead);
+                box.addView(label("Your streak went back to 0. Adopt a new pet and feed it every day.", t.mute, 13, false));
+            } else {
+                box.addView(label("Adopt a pet", t.ink, 20, true));
+                box.addView(label("Feed it and play with it every day. Each day you feed it adds to your streak. "
+                        + "If it's left hungry too long, it dies and you start over.", t.mute, 13, false));
+            }
+            box.addView(section("Which animal?"));
+            final String[] kinds = {"cat", "dog", "frog", "penguin"};
+            final int[] pick = {Math.max(0, java.util.Arrays.asList(kinds).indexOf(pet.kind))};
+            FrameLayout preview = new FrameLayout(this);
+            preview.addView(new PetView(this, kinds[pick[0]]), new FrameLayout.LayoutParams(dp(110), dp(110), Gravity.CENTER));
+            EditText nameIn = new EditText(this);
+            nameIn.setSingleLine(true);
+            nameIn.setHint("Name (optional)");
+            nameIn.setTextColor(t.ink);
+            nameIn.setHintTextColor(t.mute);
+            box.addView(choiceRow(new CharSequence[]{"Cat", "Dog", "Frog", "Penguin"}, () -> pick[0], i -> {
+                pick[0] = i;
+                preview.removeAllViews();
+                preview.addView(new PetView(this, kinds[i]), new FrameLayout.LayoutParams(dp(110), dp(110), Gravity.CENTER));
+            }));
+            box.addView(preview, new LinearLayout.LayoutParams(-1, dp(120)));
+            box.addView(nameIn);
+            Button adopt = pill(pet.adopted ? "Start over" : "Adopt", true);
+            LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, dp(46));
+            al.setMargins(0, dp(12), 0, 0);
+            box.addView(adopt, al);
+            adopt.setOnClickListener(v -> {
+                PetCare np = new PetCare(this);
+                np.adopt(kinds[pick[0]], nameIn.getText().toString());
+                prefs.edit().putString("pet", kinds[pick[0]]).apply(); // the dancing animal is your pet too
+                PetWidget.push(this);
+                if (dlg[0] != null) dlg[0].dismiss();
+                confetti();
+                buildUi();
+                handler.postDelayed(this::showPetCare, 400);
+            });
+        } else {
+            LinearLayout head = new LinearLayout(this);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.addView(label(pet.name, t.ink, 22, true), new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView streak = label(icText(R.drawable.ic_auto, "Streak " + pet.streak), t.acc, 15, true);
+            head.addView(streak);
+            box.addView(head);
+            box.addView(label("Age " + pet.ageDays() + " day" + (pet.ageDays() == 1 ? "" : "s") + "  ·  best streak " + pet.best, t.mute, 12, false));
+            PetView big = new PetView(this, pet.kind);
+            box.addView(big, new LinearLayout.LayoutParams(-1, dp(170)));
+            TextView status = label(pet.status(), t.ink, 15, true);
+            status.setGravity(Gravity.CENTER);
+            box.addView(status);
+            android.widget.ProgressBar food = careBar(box, "Food", pet.hunger, 0xFFFFC857);
+            android.widget.ProgressBar fun = careBar(box, "Fun", pet.happy, 0xFF7CF29C);
+            LinearLayout btns = new LinearLayout(this);
+            btns.setPadding(0, dp(14), 0, 0);
+            Button feed = pill("Feed", true), play = pill("Play", false);
+            btns.addView(feed, new LinearLayout.LayoutParams(0, dp(46), 1f));
+            LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(0, dp(46), 1f);
+            pl.setMargins(dp(8), 0, 0, 0);
+            btns.addView(play, pl);
+            box.addView(btns);
+            box.addView(label("Tip: add the \"My pet\" widget to your home screen to feed it from there.", t.mute, 12, false));
+            feed.setOnClickListener(v -> {
+                PetCare c = new PetCare(this);
+                int before = c.streak;
+                toast(c.feed());
+                food.setProgress(Math.round(c.hunger));
+                status.setText(c.status());
+                streak.setText(icText(R.drawable.ic_auto, "Streak " + c.streak));
+                big.jumpNs = System.nanoTime();
+                if (c.streak > before) confetti(); else heartBurst(feed, 0xFFFFC857, false);
+                careSad = c.sad();
+                PetWidget.push(this);
+            });
+            play.setOnClickListener(v -> {
+                PetCare c = new PetCare(this);
+                toast(c.play());
+                fun.setProgress(Math.round(c.happy));
+                food.setProgress(Math.round(c.hunger));
+                status.setText(c.status());
+                big.jumpNs = System.nanoTime();
+                heartBurst(play, t.acc, false);
+                careSad = c.sad();
+                PetWidget.push(this);
+            });
+        }
+        ScrollView sc = new ScrollView(this);
+        sc.addView(box);
+        dlg[0] = new AlertDialog.Builder(this).setView(sc).create();
+        dlg[0].show();
+        if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    }
+
+    android.widget.ProgressBar careBar(LinearLayout box, String name, float value, int color) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(6), 0, 0);
+        row.addView(label(name, t.mute, 13, false), new LinearLayout.LayoutParams(dp(48), -2));
+        android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgress(Math.round(value));
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(color));
+        row.addView(bar, new LinearLayout.LayoutParams(0, dp(12), 1f));
+        box.addView(row);
+        return bar;
+    }
+
+
+    // ---------- Chess: online with a friend, against the computer, or two people on this phone ----------
+    static volatile boolean chessLive = false;   // the app is open and listening to the online game
+    boolean appVisible = false, chessScreenOn = false;
+    ChessNet chessNet;
+    ChessStore chessStore;
+    LinearLayout chessArea;
+    TextView chessScore;
+    Runnable chessRedraw;
+    Chess localBoard;
+    boolean vsComputer = false, computerThinking = false;
+
+    ChessStore chessStore() { if (chessStore == null) chessStore = new ChessStore(this); return chessStore; }
+
+    void startChessNet() {
+        ChessStore st = chessStore();
+        if (!st.active() || chessNet != null) return;
+        chessNet = new ChessNet(st.code(), new ChessNet.Listener() {
+            @Override public void onMessage(JSONObject msg) {
+                if (msg.optString("t").equals("move") || msg.optString("t").equals("resign") || msg.optString("t").startsWith("h")) {
+                    String t0 = msg.optString("t");
+                    boolean mine = msg.optString("from").equals(st.me());
+                    if (t0.equals("hello") && !mine && st.white()) sendChess("hi", null);
+                }
+                String say = st.handle(msg);
+                if (say != null) {
+                    int ply = st.moves().size();
+                    if (appVisible && chessScreenOn) toast(say);
+                    else if (ply > st.notified() || !msg.optString("t").equals("move")) { st.setNotified(ply); ChessStore.notify(MainActivity.this, say); }
+                    if (!st.result().isEmpty()) ChessStore.schedule(MainActivity.this, false);
+                }
+                if (chessRedraw != null) chessRedraw.run();
+            }
+            @Override public void onLink(boolean up) {
+                chessLinkUp = up;
+                if (chessRedraw != null) chessRedraw.run();
+            }
+        });
+        chessNet.start();
+        chessLive = appVisible;
+    }
+
+    boolean chessLinkUp = false;
+
+    void stopChessNet() {
+        if (chessNet != null) { chessNet.stop(); chessNet = null; }
+        chessLive = false;
+    }
+
+    void sendChess(String type, String move) {
+        if (chessNet == null) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("t", type);
+            o.put("from", chessStore().me());
+            if (move != null) { o.put("m", move); o.put("n", chessStore().moves().size() - 1); }
+            chessNet.send(o);
+        } catch (Exception ignored) { }
+    }
+
+    void askNotifyPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 5);
+    }
+
+    void chessGame(LinearLayout box, TextView scoreView) {
+        chessArea = new LinearLayout(this);
+        chessArea.setOrientation(LinearLayout.VERTICAL);
+        box.addView(chessArea);
+        chessScore = scoreView;
+        chessScreenOn = true;
+        gameCleanup = () -> { chessScreenOn = false; chessRedraw = null; };
+        if (localBoard != null) showChessBoard(false); else if (chessStore().active()) showChessBoard(true); else showChessMenu();
+    }
+
+    void showChessMenu() {
+        chessArea.removeAllViews();
+        chessRedraw = null;
+        chessScore.setText("");
+        chessArea.addView(label("Chess", t.ink, 22, true));
+        TextView sub = label("Play a friend on another phone: one makes a game and shares the code, the other joins with it. "
+                + "It works on any WiFi or mobile data.", t.mute, 13, false);
+        sub.setPadding(0, dp(2), 0, dp(12));
+        chessArea.addView(sub);
+        Button create = pill(icText(R.drawable.ic_chess, "Create an online game"), true);
+        Button join = pill(icText(R.drawable.ic_link, "Join with a code"), false);
+        Button cpu = pill(icText(R.drawable.ic_games, "Play the computer"), false);
+        Button here = pill(icText(R.drawable.ic_person, "Two players on this phone"), false);
+        for (Button b0 : new Button[]{create, join, cpu, here}) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(48));
+            lp.setMargins(0, 0, 0, dp(10));
+            chessArea.addView(b0, lp);
+        }
+        create.setOnClickListener(v -> {
+            askNotifyPermission();
+            stopChessNet();
+            chessStore().start(ChessNet.newCode(), true);
+            startChessNet();
+            ChessStore.schedule(this, true);
+            showChessBoard(true);
+        });
+        join.setOnClickListener(v -> {
+            EditText in = new EditText(this);
+            in.setSingleLine(true);
+            in.setHint("Code, like K7TQ2M");
+            in.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+            FrameLayout fb = new FrameLayout(this);
+            fb.setPadding(dp(20), dp(8), dp(20), 0);
+            fb.addView(in);
+            dialog().setTitle("Join a game").setView(fb)
+                    .setPositiveButton("Join", (d, w) -> {
+                        String code = in.getText().toString().trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+                        if (code.length() != 6) { toast("The code has 6 letters and numbers"); return; }
+                        askNotifyPermission();
+                        stopChessNet();
+                        chessStore().start(code, false);
+                        startChessNet();
+                        sendChess("hello", null);
+                        ChessStore.schedule(this, true);
+                        showChessBoard(true);
+                    })
+                    .setNegativeButton("Cancel", null).show();
+        });
+        cpu.setOnClickListener(v -> { localBoard = new Chess(); vsComputer = true; showChessBoard(false); });
+        here.setOnClickListener(v -> { localBoard = new Chess(); vsComputer = false; showChessBoard(false); });
+    }
+
+    void showChessBoard(boolean online) {
+        chessArea.removeAllViews();
+        ChessStore st = chessStore();
+        if (online) startChessNet();
+        final boolean flip = online && !st.white();
+
+        LinearLayout info = new LinearLayout(this);
+        info.setGravity(Gravity.CENTER_VERTICAL);
+        TextView codeL = label(online ? "Game code: " + st.code() : vsComputer ? "You (White) vs computer" : "Two players", t.ink, 16, true);
+        info.addView(codeL, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (online) {
+            Button share = pill(icText(R.drawable.ic_link, "Share code"), false);
+            share.setOnClickListener(v -> {
+                Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,
+                        "Play chess with me in My Music! Open Games → Chess → Join with a code, and type: " + st.code());
+                try { startActivity(Intent.createChooser(i, "Send the code")); } catch (Exception ignored) { }
+            });
+            info.addView(share);
+        }
+        chessArea.addView(info);
+        TextView status = label("", t.acc, 15, true);
+        status.setPadding(0, dp(8), 0, dp(8));
+        chessArea.addView(status);
+
+        ChessView board = new ChessView(this);
+        board.flip = flip;
+        chessArea.addView(board, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setPadding(0, dp(12), 0, 0);
+        Button a = pill(online ? "Resign" : "New game", false), b0 = pill(online ? "Leave game" : "Menu", false);
+        btns.addView(a, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        bl.setMargins(dp(8), 0, 0, 0);
+        btns.addView(b0, bl);
+        chessArea.addView(btns);
+
+        chessRedraw = () -> {
+            Chess g = online ? st.board() : localBoard;
+            if (g == null) return;
+            board.set(g);
+            String res = online ? st.result() : "";
+            String r2 = g.result();
+            boolean myTurn = online ? (g.white == st.white()) : !(vsComputer && !g.white);
+            board.canMove = res.isEmpty() && r2.isEmpty() && myTurn && !computerThinking && (!online || st.joined() || g.ply > 0);
+            String s;
+            if (online && !st.joined() && g.ply == 0) s = st.white() ? "Waiting for your friend to join with code " + st.code() : "Joining…";
+            else if (res.equals("won")) s = "You win!";
+            else if (res.equals("lost")) s = r2.equals("checkmate") ? "Checkmate. You lost this one." : "You resigned.";
+            else if (res.equals("draw") || r2.equals("stalemate") || r2.equals("draw50") || r2.equals("material")) s = "It's a draw.";
+            else if (r2.equals("checkmate")) {
+                boolean whiteWon = !g.white;
+                s = online ? (whiteWon == st.white() ? "Checkmate! You win!" : "Checkmate. You lost this one.")
+                        : vsComputer ? (whiteWon ? "Checkmate! You beat the computer!" : "Checkmate. The computer wins.")
+                        : (whiteWon ? "Checkmate! White wins." : "Checkmate! Black wins.");
+                if (online && whiteWon == st.white() && st.result().isEmpty()) { st.setResult("won"); ChessStore.schedule(this, false); }
+            }
+            else if (online) s = (myTurn ? "Your move" : "Waiting for your friend's move…") + (g.inCheck() && myTurn ? "  ·  Check!" : "");
+            else if (vsComputer) s = computerThinking ? "The computer is thinking…" : "Your move" + (g.inCheck() ? "  ·  Check!" : "");
+            else s = (g.white ? "White" : "Black") + " to move" + (g.inCheck() ? "  ·  Check!" : "");
+            if (online && !chessLinkUp) s += "  (connecting…)";
+            status.setText(s);
+            chessScore.setText(online ? (st.white() ? "You: White" : "You: Black") : "");
+            a.setText(online ? (res.isEmpty() && r2.isEmpty() ? "Resign" : "New game") : "New game");
+        };
+        board.onMove = m -> {
+            if (online) {
+                List<String> mv = st.moves();
+                Chess before = st.board();
+                before.apply(m);
+                mv.add(m.uci());
+                st.saveMoves(mv);
+                sendChess("move", m.uci());
+                if (!before.result().isEmpty()) { if (before.result().equals("checkmate")) st.setResult("won"); else st.setResult("draw"); ChessStore.schedule(this, false); confetti(); }
+            } else {
+                localBoard.apply(m);
+                if (localBoard.result().equals("checkmate") && (!vsComputer || !localBoard.white)) confetti();
+                if (vsComputer && localBoard.result().isEmpty() && !localBoard.white) computerMove();
+            }
+            chessRedraw.run();
+        };
+        a.setOnClickListener(v -> {
+            if (!online) { localBoard = new Chess(); computerThinking = false; chessRedraw.run(); return; }
+            if (!st.result().isEmpty() || !st.board().result().isEmpty()) { st.clear(); stopChessNet(); ChessStore.schedule(this, false); showChessMenu(); return; }
+            dialog().setTitle("Resign?").setMessage("Your friend wins this game.")
+                    .setPositiveButton("Resign", (d, w) -> { sendChess("resign", null); st.setResult("lost"); ChessStore.schedule(this, false); chessRedraw.run(); })
+                    .setNegativeButton("Keep playing", null).show();
+        });
+        b0.setOnClickListener(v -> {
+            if (!online) { localBoard = null; showChessMenu(); return; }
+            dialog().setTitle("Leave this game?").setMessage("You won't be able to come back to it.")
+                    .setPositiveButton("Leave", (d, w) -> { st.clear(); stopChessNet(); ChessStore.schedule(this, false); showChessMenu(); })
+                    .setNegativeButton("Stay", null).show();
+        });
+        chessRedraw.run();
+    }
+
+    /** The computer looks a couple of moves ahead and plays one of its best moves. */
+    void computerMove() {
+        computerThinking = true;
+        final Chess g = localBoard.copy();
+        pool.execute(() -> {
+            List<Chess.Move> moves = g.legal();
+            List<Chess.Move> best = new ArrayList<>();
+            int bestV = Integer.MIN_VALUE;
+            for (Chess.Move m : moves) {
+                Chess n = g.copy(); n.apply(m);
+                int v = -ChessCoach.search(n, 1, -1000000, 1000000) + random.nextInt(12);
+                if (v > bestV + 0) { bestV = v; best.clear(); best.add(m); } else if (v == bestV) best.add(m);
+            }
+            final Chess.Move pick = best.isEmpty() ? null : best.get(random.nextInt(best.size()));
+            handler.postDelayed(() -> {
+                computerThinking = false;
+                if (pick != null && localBoard != null && localBoard.ply == g.ply) localBoard.apply(pick);
+                if (chessRedraw != null) chessRedraw.run();
+            }, 450);
+        });
+    }
+
+    /** The chess board: tap a piece, then where it goes. Pieces slide when they move. */
+    class ChessView extends View {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Chess g;
+        boolean flip = false, canMove = false;
+        int sel = -1, animFrom = -1, animTo = -1, shownPly = -1;
+        float anim = 1f;
+        List<Chess.Move> targets = new ArrayList<>();
+        java.util.function.Consumer<Chess.Move> onMove;
+
+        ChessView(Context c) { super(c); }
+
+        void set(Chess game) {
+            boolean newMove = g != null && game.ply != shownPly && game.lastFrom >= 0;
+            g = game;
+            if (newMove && fx()) {
+                animFrom = game.lastFrom; animTo = game.lastTo;
+                ValueAnimator va = ValueAnimator.ofFloat(0f, 1f);
+                va.setDuration(220);
+                va.setInterpolator(new android.view.animation.DecelerateInterpolator());
+                va.addUpdateListener(x -> { anim = (float) x.getAnimatedValue(); invalidate(); });
+                va.start();
+            }
+            shownPly = game.ply;
+            sel = -1; targets.clear();
+            invalidate();
+        }
+
+        @Override protected void onMeasure(int w, int h) {
+            int size = MeasureSpec.getSize(w);
+            setMeasuredDimension(size, size);
+        }
+
+        float cx(int sq, float cell) { int f = sq % 8; return (flip ? 7 - f : f) * cell; }
+        float cy(int sq, float cell) { int r = sq / 8; return (flip ? r : 7 - r) * cell; }
+
+        @Override protected void onDraw(Canvas c) {
+            if (g == null) return;
+            float cell = getWidth() / 8f;
+            int light = blend(0xFFF3E7D3, t.acc, 0.10f), dark = blend(0xFFB58863, t.acc, 0.30f);
+            for (int s = 0; s < 64; s++) {
+                boolean isLight = (s / 8 + s % 8) % 2 == 1;
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(isLight ? light : dark);
+                float x = cx(s, cell), y = cy(s, cell);
+                c.drawRect(x, y, x + cell, y + cell, p);
+                if (s == g.lastFrom || s == g.lastTo) { p.setColor(0x66FFE066); c.drawRect(x, y, x + cell, y + cell, p); }
+                if (s == sel) { p.setColor(withAlpha(t.acc, 140)); c.drawRect(x, y, x + cell, y + cell, p); }
+            }
+            // king in check glows red
+            if (g.inCheck()) {
+                int k = g.king(g.white);
+                float x = cx(k, cell) + cell / 2, y = cy(k, cell) + cell / 2;
+                p.setShader(new android.graphics.RadialGradient(x, y, cell * 0.6f, 0xCCFF1744, 0x00FF1744, android.graphics.Shader.TileMode.CLAMP));
+                c.drawCircle(x, y, cell * 0.6f, p);
+                p.setShader(null);
+            }
+            // coordinates
+            p.setTextSize(cell * 0.18f);
+            p.setTextAlign(Paint.Align.LEFT);
+            for (int i = 0; i < 8; i++) {
+                int f = flip ? 7 - i : i, r = flip ? i : 7 - i;
+                p.setColor(withAlpha(Color.BLACK, 110));
+                c.drawText(String.valueOf((char) ('a' + f)), i * cell + cell * 0.06f, 8 * cell - cell * 0.06f, p);
+                c.drawText(String.valueOf((char) ('1' + r)), cell * 0.04f, i * cell + cell * 0.2f, p);
+            }
+            // pieces
+            for (int s = 0; s < 64; s++) {
+                if (g.b[s] == 0) continue;
+                float x = cx(s, cell), y = cy(s, cell);
+                if (s == animTo && anim < 1f) {
+                    x = cx(animFrom, cell) + (x - cx(animFrom, cell)) * anim;
+                    y = cy(animFrom, cell) + (y - cy(animFrom, cell)) * anim;
+                }
+                drawPiece(c, g.b[s], x, y, cell);
+            }
+            // where the selected piece can go
+            for (Chess.Move m : targets) {
+                float x = cx(m.to, cell) + cell / 2, y = cy(m.to, cell) + cell / 2;
+                p.setStyle(g.b[m.to] != 0 ? Paint.Style.STROKE : Paint.Style.FILL);
+                p.setStrokeWidth(cell * 0.08f);
+                p.setColor(withAlpha(Color.BLACK, 80));
+                c.drawCircle(x, y, g.b[m.to] != 0 ? cell * 0.42f : cell * 0.15f, p);
             }
         }
 
-        void drawCat(Canvas c, boolean playing, boolean asleep, boolean blink, float beat) {
-            int fur = 0xFFF4A261, dark = 0xFFD9822B, pink = 0xFFFFB4C2;
-            // tail
-            float wag = playing ? (float) Math.sin(t0 * 9) * 10 : 2;
-            line(c, 70, 82, 88, 62 + wag, 7, dark);
-            oval(c, 26, 58, 74, 94, fur);                       // body
-            oval(c, 36, 70, 64, 92, 0xFFFFE0C2);                // belly
-            tri(c, 26, 34, 32, 8, 46, 26, fur); tri(c, 74, 34, 68, 8, 54, 26, fur);   // ears
-            tri(c, 30, 30, 33, 15, 42, 26, pink); tri(c, 70, 30, 67, 15, 58, 26, pink);
-            circle(c, 50, 40, 26, fur);                         // head
-            eyes(c, 40, 60, 38, 4.2f, asleep, blink);
-            tri(c, 47, 46, 53, 46, 50, 50, pink);               // nose
-            for (int k = -1; k <= 1; k += 2) {                  // whiskers
-                line(c, 50 + k * 8, 48, 50 + k * 26, 45, 1.2f, 0xFF8C5A2B);
-                line(c, 50 + k * 8, 51, 50 + k * 25, 53, 1.2f, 0xFF8C5A2B);
+        void drawPiece(Canvas c, int pc, float x, float y, float cell) {
+            String glyph = String.valueOf("♟♞♝♜♛♚".charAt(Math.abs(pc) - 1)) + "︎";
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(cell * 0.82f);
+            p.setTypeface(Typeface.DEFAULT);
+            Paint.FontMetrics fm = p.getFontMetrics();
+            float ty = y + cell / 2 - (fm.ascent + fm.descent) / 2;
+            boolean w = pc > 0;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            p.setStrokeWidth(cell * 0.07f);
+            p.setColor(w ? 0xFF1E1E24 : 0xFFE8E8EE);
+            c.drawText(glyph, x + cell / 2, ty, p);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(w ? Color.WHITE : 0xFF1E1E24);
+            c.drawText(glyph, x + cell / 2, ty, p);
+        }
+
+        @Override public boolean onTouchEvent(android.view.MotionEvent e) {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) return true;
+            if (e.getActionMasked() != android.view.MotionEvent.ACTION_UP || g == null) return true;
+            if (!canMove) { invalidate(); return true; }
+            float cell = getWidth() / 8f;
+            int col = (int) (e.getX() / cell), row = (int) (e.getY() / cell);
+            if (col < 0 || col > 7 || row < 0 || row > 7) return true;
+            int f = flip ? 7 - col : col, r = flip ? row : 7 - row, s = r * 8 + f;
+            if (sel >= 0) {
+                List<Chess.Move> options = new ArrayList<>();
+                for (Chess.Move m : targets) if (m.to == s) options.add(m);
+                if (!options.isEmpty()) {
+                    if (options.size() == 1) { onMove.accept(options.get(0)); }
+                    else { // promotion: choose the new piece
+                        String[] names = {"Queen", "Rook", "Bishop", "Knight"};
+                        int[] kinds = {Chess.Q, Chess.R, Chess.B, Chess.N};
+                        dialog().setTitle("Your pawn becomes a…").setItems(names, (d, w) -> {
+                            for (Chess.Move m : options) if (m.promo == kinds[w]) onMove.accept(m);
+                        }).show();
+                    }
+                    sel = -1; targets.clear(); invalidate();
+                    return true;
+                }
             }
-            if (playing) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(X(1.8f)); p.setColor(0xFF2B2B33);
-                c.drawArc(X(44), X(46), X(56), X(56), 20, 140, false, p); }
-            float paw = playing ? beat * 8 : 0;
-            oval(c, 30, 84 - paw, 42, 94 - paw, dark); oval(c, 58, 84, 70, 94, dark);
+            int pc = g.b[s];
+            if (pc != 0 && (pc > 0) == g.white) {
+                sel = s;
+                targets.clear();
+                for (Chess.Move m : g.legal()) if (m.from == s) targets.add(m);
+            } else { sel = -1; targets.clear(); }
+            invalidate();
+            return true;
         }
+    }
 
-        void drawDog(Canvas c, boolean playing, boolean asleep, boolean blink, float beat) {
-            int fur = 0xFFC68B59, dark = 0xFF8D5B35, light = 0xFFF1D3B3;
-            float wag = playing ? (float) Math.sin(t0 * 14) * 12 : 0;
-            line(c, 72, 80, 86, 66 + wag, 6, fur);
-            oval(c, 26, 58, 74, 94, fur);
-            oval(c, 38, 70, 62, 92, light);
-            circle(c, 50, 40, 25, fur);
-            float flap = playing ? beat * 10 : 0;
-            c.save(); c.rotate(18 + flap, X(28), X(26)); oval(c, 18, 22, 34, 58, dark); c.restore();   // floppy ears
-            c.save(); c.rotate(-18 - flap, X(72), X(26)); oval(c, 66, 22, 82, 58, dark); c.restore();
-            oval(c, 38, 44, 62, 60, light);                     // snout
-            eyes(c, 40, 60, 36, 4f, asleep, blink);
-            oval(c, 45, 45, 55, 52, 0xFF2B2B33);                // nose
-            if (playing) oval(c, 46, 54, 54, 66, 0xFFFF7A90);   // tongue out
-            float paw = playing ? beat * 8 : 0;
-            oval(c, 30, 84, 42, 94, dark); oval(c, 58, 84 - paw, 70, 94 - paw, dark);
-        }
-
-        void drawFrog(Canvas c, boolean playing, boolean asleep, boolean blink, float beat) {
-            int g = 0xFF6BCB77, dg = 0xFF3E9E4D;
-            float sq = playing ? beat * 4 : 0;
-            oval(c, 18 - sq, 50 + sq, 82 + sq, 94, g);           // body squashes to the beat
-            oval(c, 32, 68, 68, 92, 0xFFC9F2C7);
-            oval(c, 20, 30, 80, 70, g);                          // head
-            circle(c, 34, 30, 13, g); circle(c, 66, 30, 13, g);  // eye bumps
-            circle(c, 34, 30, 9, Color.WHITE); circle(c, 66, 30, 9, Color.WHITE);
-            if (asleep || blink) { line(c, 27, 30, 41, 30, 2.2f, 0xFF2B2B33); line(c, 59, 30, 73, 30, 2.2f, 0xFF2B2B33); }
-            else { circle(c, 35, 31, 5, 0xFF2B2B33); circle(c, 67, 31, 5, 0xFF2B2B33); }
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(X(2.4f)); p.setStrokeCap(Paint.Cap.ROUND); p.setColor(dg);
-            c.drawArc(X(34), X(40), X(66), X(playing ? 62 : 56), 15, 150, false, p);      // big smile
-            circle(c, 28, 54, 4, 0x55FF6B8A); circle(c, 72, 54, 4, 0x55FF6B8A);           // cheeks
-            float paw = playing ? beat * 8 : 0;
-            oval(c, 16, 86 - paw, 36, 96 - paw, dg); oval(c, 64, 86, 84, 96, dg);
-        }
-
-        void drawPenguin(Canvas c, boolean playing, boolean asleep, boolean blink, float beat) {
-            int body = 0xFF2B2D42, belly = Color.WHITE, orange = 0xFFFFA62B;
-            float flap = playing ? beat * 30 : 0;
-            c.save(); c.rotate(20 + flap, X(26), X(52)); oval(c, 14, 50, 30, 80, body); c.restore();   // flippers
-            c.save(); c.rotate(-20 - flap, X(74), X(52)); oval(c, 70, 50, 86, 80, body); c.restore();
-            oval(c, 24, 18, 76, 94, body);
-            oval(c, 32, 36, 68, 92, belly);
-            oval(c, 34, 22, 66, 48, belly);
-            eyes(c, 42, 58, 33, 3.6f, asleep, blink);
-            tri(c, 44, 40, 56, 40, 50, playing ? 50 : 47, orange);
-            circle(c, 35, 44, 3, 0x55FF6B8A); circle(c, 65, 44, 3, 0x55FF6B8A);
-            float step = playing ? beat * 6 : 0;
-            oval(c, 30, 90 - step, 46, 98 - step, orange); oval(c, 54, 90, 70, 98, orange);
-        }
+    static int blend(int a, int b, float t) {
+        return Color.rgb((int) (Color.red(a) + (Color.red(b) - Color.red(a)) * t),
+                (int) (Color.green(a) + (Color.green(b) - Color.green(a)) * t),
+                (int) (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t));
     }
 
     // ---------- up next (the queue) ----------
@@ -5370,13 +5824,16 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 {"music", "Guess the Song", "Hear a short clip of one of your songs and pick the right title.", "guess"},
                 {"games", "Snake", "Swipe to steer, eat the dots and don't hit yourself.", "snake"},
                 {"grid", "Memory Match", "Flip the cards and find all the pairs in as few moves as you can.", "memory"},
+                {"chess", "Chess", "Play a friend on another phone, over the internet, or on this phone.", "chess"},
+                {"pet", "My pet", "Feed your pet and play with it every day to keep your streak.", "pet"},
         };
         for (String[] g : games) {
             LinearLayout card = new LinearLayout(this);
             card.setGravity(Gravity.CENTER_VERTICAL);
             card.setPadding(dp(14), dp(14), dp(14), dp(14));
             card.setBackground(round(t.card, 20));
-            TextView icon = label(ic(g[0].equals("music") ? R.drawable.ic_music : g[0].equals("grid") ? R.drawable.ic_grid : R.drawable.ic_games), Color.WHITE, 26, true);
+            TextView icon = label(ic(g[0].equals("music") ? R.drawable.ic_music : g[0].equals("grid") ? R.drawable.ic_grid
+                    : g[0].equals("chess") ? R.drawable.ic_chess : g[0].equals("pet") ? R.drawable.n_heart_on : R.drawable.ic_games), Color.WHITE, 26, true);
             icon.setGravity(Gravity.CENTER);
             icon.setBackground(grad(t.acc2, t.acc, 16));
             card.addView(icon, new LinearLayout.LayoutParams(dp(56), dp(56)));
@@ -5395,7 +5852,16 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.setMargins(0, 0, 0, dp(12));
             box.addView(card, lp);
-            card.setOnClickListener(v -> openGame(g[3]));
+            if (g[3].equals("pet")) {
+                PetCare pc = new PetCare(this);
+                if (pc.adopted) {
+                    TextView st = label(pc.status() + (pc.alive ? "  ·  streak " + pc.streak : ""), pc.sad() || !pc.alive ? 0xFFFF6B6B : t.acc, 12, true);
+                    st.setPadding(0, dp(4), 0, 0);
+                    texts.addView(st);
+                }
+                card.setOnClickListener(v -> showPetCare());
+            } else card.setOnClickListener(v -> openGame(g[3]));
+            bounce(card);
         }
         return sv;
     }
@@ -5421,6 +5887,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         content.addView(box);
         if (which.equals("guess")) guessGame(box, score);
         else if (which.equals("snake")) snakeGame(box, score);
+        else if (which.equals("chess")) chessGame(box, score);
         else memoryGame(box, score);
         updateNav();
     }
