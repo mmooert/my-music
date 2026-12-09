@@ -1854,23 +1854,6 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(12), 0, dp(12), dp(16));
         sv.addView(box);
-        // Wrapped banner
-        LinearLayout banner = new LinearLayout(this);
-        banner.setGravity(Gravity.CENTER_VERTICAL);
-        banner.setPadding(dp(16), dp(14), dp(16), dp(14));
-        banner.setBackground(grad(t.acc2, t.acc, 20));
-        LinearLayout bt = new LinearLayout(this);
-        bt.setOrientation(LinearLayout.VERTICAL);
-        bt.addView(label("Your " + Stats.year() + " so far", Color.WHITE, 18, true));
-        bt.addView(label("DJ Byte counts down your top songs and guesses what you're like", 0xE6FFFFFF, 13, false));
-        banner.addView(bt, new LinearLayout.LayoutParams(0, -2, 1f));
-        banner.addView(label(ic(R.drawable.ic_play), Color.WHITE, 24, true));
-        banner.setOnClickListener(v -> new Wrapped(this).show());
-        bounce(banner);
-        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
-        bl.setMargins(0, dp(4), 0, dp(6));
-        box.addView(banner, bl);
-
         List<Song> rec = recentSongs();
         if (!rec.isEmpty()) songRow(box, "Continue listening", rec.subList(0, Math.min(12, rec.size())));
         List<Song> added = new ArrayList<>(all);
@@ -6386,6 +6369,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         appTitle.setSingleLine(true);
         appTitle.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(appTitle);
+        // tap the name to open your Wrapped
+        titles.setContentDescription("Open your Wrapped");
+        titles.setOnClickListener(v -> new Wrapped(this).show());
+        bounce(titles);
         top.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
         Button layoutBtn = pill(ic(grid ? R.drawable.ic_list : R.drawable.ic_grid), false);
         layoutBtn.setContentDescription(grid ? "List view" : "Grid view");
