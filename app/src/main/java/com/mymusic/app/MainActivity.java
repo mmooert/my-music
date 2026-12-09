@@ -274,6 +274,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         handler.post(ticker);
         handleIntent(getIntent());
         handler.postDelayed(updateTicker, 4000);
+        String updErr = prefs.getString("upd_error", null);
+        if (updErr != null) { prefs.edit().remove("upd_error").apply(); handler.postDelayed(() -> showUpdateProblem(updErr), 1200); }
     }
 
     @Override
@@ -3462,15 +3464,68 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     void installUpdate(long id) {
+        // did the download work?
+        try {
+            android.app.DownloadManager dm = (android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            try (Cursor q = dm.query(new android.app.DownloadManager.Query().setFilterById(id))) {
+                if (q != null && q.moveToFirst()) {
+                    int st = q.getInt(q.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS));
+                    if (st != android.app.DownloadManager.STATUS_SUCCESSFUL) {
+                        int reason = q.getInt(q.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_REASON));
+                        showUpdateProblem("The download didn't finish (code " + reason + "). Check the internet and try again.");
+                        return;
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        File apk = new File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS), "MyMusic-update.apk");
+        if (apk.exists() && apk.length() > 0) { installWithSession(apk); return; }
         try {
             android.app.DownloadManager dm = (android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE);
             Uri u = dm.getUriForDownloadedFile(id);
-            if (u == null) { toast("The download didn't finish. Try again."); return; }
+            if (u == null) { showUpdateProblem("The download didn't finish. Try again."); return; }
             Intent i = new Intent(Intent.ACTION_VIEW)
                     .setDataAndType(u, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         } catch (Exception e) { toast("Couldn't open the update. Find MyMusic-update.apk in your downloads."); }
+    }
+
+    /** Hands the update to Android's own installer (works on new phones too); it asks you to confirm. */
+    void installWithSession(File apk) {
+        pool.execute(() -> {
+            try {
+                android.content.pm.PackageInstaller pi = getPackageManager().getPackageInstaller();
+                android.content.pm.PackageInstaller.SessionParams params =
+                        new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                params.setAppPackageName(getPackageName());
+                int sid = pi.createSession(params);
+                try (android.content.pm.PackageInstaller.Session session = pi.openSession(sid)) {
+                    try (java.io.OutputStream out = session.openWrite("update.apk", 0, apk.length());
+                         java.io.InputStream in = new java.io.FileInputStream(apk)) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        session.fsync(out);
+                    }
+                    Intent cb = new Intent(this, UpdateReceiver.class);
+                    int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                    PendingIntent p = PendingIntent.getBroadcast(this, 4260, cb, flags);
+                    session.commit(p.getIntentSender());
+                }
+                handler.post(() -> toast("Installing the update…"));
+            } catch (Exception e) {
+                handler.post(() -> showUpdateProblem("Couldn't start the update (" + e.getClass().getSimpleName()
+                        + "). You can also install it from the download link."));
+            }
+        });
+    }
+
+    void showUpdateProblem(String why) {
+        dialog().setTitle("The update didn't work").setMessage(why + "\n\nYou can always download the newest version yourself.")
+                .setPositiveButton("Open download", (d, w) -> openInBrowser("https://github.com/mmooert/my-music/releases/download/latest/"
+                        + getString(R.string.update_asset)))
+                .setNegativeButton("OK", null).show();
     }
 
     void openInBrowser(String url) {
