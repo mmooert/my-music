@@ -273,8 +273,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         else askPermission();
         handler.post(ticker);
         handleIntent(getIntent());
-        if (System.currentTimeMillis() - prefs.getLong("upd_checked", 0) > 12L * 3600 * 1000)
-            handler.postDelayed(() -> checkForUpdate(false), 4000);
+        handler.postDelayed(updateTicker, 4000);
     }
 
     @Override
@@ -426,6 +425,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     protected void onStart() {
         super.onStart();
         appVisible = true;
+        if (loaded && System.currentTimeMillis() - prefs.getLong("upd_checked", 0) > 10 * 60 * 1000L)
+            handler.postDelayed(() -> checkForUpdate(false), 1500);
         if (chessStore().active()) { startChessNet(); chessLive = chessNet != null; }
         try { if (videoPlayer != null && videoReady && npOpen) videoPlayer.start(); } catch (Exception ignored) { }
     }
@@ -3374,14 +3375,50 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 if (wait != null) try { wait.dismiss(); } catch (Exception ignored) { }
                 if (url == null || nv < 0) { if (manual) toast("Couldn't check right now. Is the internet on?"); return; }
                 if (nv <= versionCode()) { if (manual) toast("You have the newest version (" + versionName() + ") ✓"); return; }
-                if (!manual && prefs.getLong("upd_skip", -1) == nv) return;
+                updateUrl = url;
+                updateName = nn;
+                if (!manual && laterFor == nv) { showUpdateChip(); return; } // already said "Not now": just the corner button
+                if (updateAsked == nv && !manual) return;
+                updateAsked = nv;
                 dialog().setTitle("New version" + (nn == null ? "" : " " + nn))
-                        .setMessage("A newer My Music is ready. It installs over this one, so your songs, favorites and albums stay.")
-                        .setPositiveButton("Update", (d, w) -> downloadUpdate(url))
-                        .setNeutralButton("Skip this one", (d, w) -> prefs.edit().putLong("upd_skip", nv).apply())
-                        .setNegativeButton("Later", null).show();
+                        .setMessage("A newer My Music is ready. Your songs, favorites and albums are saved first, then it installs over this one.")
+                        .setPositiveButton("Save & update", (d, w) -> { hideUpdateChip(); downloadUpdate(url); })
+                        .setNegativeButton("Not now", (d, w) -> { laterFor = nv; showUpdateChip(); })
+                        .setCancelable(false)
+                        .show();
             });
         });
+    }
+
+    // ---------- updates while you use the app ----------
+    String updateUrl, updateName;
+    long laterFor = -1, updateAsked = -1;
+    Button updateChip;
+
+    /** Checks for a new version every 10 minutes while the app is open, so it pops up right away. */
+    final Runnable updateTicker = new Runnable() {
+        @Override public void run() {
+            if (appVisible) checkForUpdate(false);
+            handler.postDelayed(this, 10 * 60 * 1000L);
+        }
+    };
+
+    /** "Save & update" in the bottom corner, after you said Not now. */
+    void showUpdateChip() {
+        if (screen == null || updateUrl == null) return;
+        if (updateChip != null && updateChip.getParent() == screen) return;
+        updateChip = pill(icText(R.drawable.ic_update, "Save & update"), true);
+        updateChip.setElevation(dp(10));
+        updateChip.setOnClickListener(v -> { String u = updateUrl; hideUpdateChip(); if (u != null) downloadUpdate(u); });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, dp(44), Gravity.BOTTOM | Gravity.END);
+        lp.setMargins(0, 0, dp(14), dp(178)); // above the player and the tabs
+        screen.addView(updateChip, lp);
+        pop(updateChip);
+    }
+
+    void hideUpdateChip() {
+        if (updateChip != null && updateChip.getParent() instanceof ViewGroup) ((ViewGroup) updateChip.getParent()).removeView(updateChip);
+        updateChip = null;
     }
 
     void downloadUpdate(String url) {
@@ -5398,6 +5435,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         setMode(mode == GAME ? GAMES : mode);
         if (keepPos > 0 && listView != null) listView.setSelection(keepPos);
         if (npOpen) openNowPlaying(false);
+        if (laterFor > versionCode() && updateUrl != null) { updateChip = null; showUpdateChip(); }
         refresh();
     }
 
