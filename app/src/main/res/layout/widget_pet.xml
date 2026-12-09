@@ -22,6 +22,11 @@
         <ImageView android:id="@+id/p_pet" android:layout_width="match_parent" android:layout_height="0dp"
             android:layout_weight="1" android:scaleType="fitCenter" android:contentDescription="Your pet" />
 
+        <TextView android:id="@+id/p_gift" android:layout_width="match_parent" android:layout_height="30dp"
+            android:background="@drawable/w_btn" android:gravity="center" android:textColor="#FFFFE08A"
+            android:textSize="13sp" android:textStyle="bold" android:text="A gift is waiting! Tap to open"
+            android:visibility="gone" />
+
         <TextView android:id="@+id/p_status" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:gravity="center" android:textColor="#EEFFFFFF" android:textSize="12sp" android:maxLines="1"
             android:ellipsize="end" android:text="Tap to adopt a pet" />
@@ -29,32 +34,62 @@
         <LinearLayout android:id="@+id/p_bars" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:paddingTop="4dp">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="horizontal" android:gravity="center_vertical">
-                <TextView android:layout_width="44dp" android:layout_height="wrap_content" android:textColor="#CCFFFFFF"
+                android:orientation="horizontal" android:gravity="center_vertical" android:paddingTop="0dp">
+                <TextView android:layout_width="48dp" android:layout_height="wrap_content" android:textColor="#CCFFFFFF"
                     android:textSize="11sp" android:text="Food" />
                 <ProgressBar android:id="@+id/p_food" style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="0dp" android:layout_height="8dp" android:layout_weight="1"
+                    android:layout_width="0dp" android:layout_height="7dp" android:layout_weight="1"
                     android:max="100" android:progress="80" android:progressTint="#FFFFC857" />
             </LinearLayout>
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:orientation="horizontal" android:gravity="center_vertical" android:paddingTop="2dp">
-                <TextView android:layout_width="44dp" android:layout_height="wrap_content" android:textColor="#CCFFFFFF"
+                <TextView android:layout_width="48dp" android:layout_height="wrap_content" android:textColor="#CCFFFFFF"
                     android:textSize="11sp" android:text="Fun" />
                 <ProgressBar android:id="@+id/p_fun" style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="0dp" android:layout_height="8dp" android:layout_weight="1"
+                    android:layout_width="0dp" android:layout_height="7dp" android:layout_weight="1"
                     android:max="100" android:progress="80" android:progressTint="#FF7CF29C" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical" android:paddingTop="2dp">
+                <TextView android:layout_width="48dp" android:layout_height="wrap_content" android:textColor="#CCFFFFFF"
+                    android:textSize="11sp" android:text="Clean" />
+                <ProgressBar android:id="@+id/p_clean" style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="0dp" android:layout_height="7dp" android:layout_weight="1"
+                    android:max="100" android:progress="80" android:progressTint="#FF64B5F6" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical" android:paddingTop="2dp">
+                <TextView android:layout_width="48dp" android:layout_height="wrap_content" android:textColor="#CCFFFFFF"
+                    android:textSize="11sp" android:text="Energy" />
+                <ProgressBar android:id="@+id/p_energy" style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="0dp" android:layout_height="7dp" android:layout_weight="1"
+                    android:max="100" android:progress="80" android:progressTint="#FFB39DDB" />
             </LinearLayout>
         </LinearLayout>
 
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="horizontal" android:paddingTop="8dp">
-            <TextView android:id="@+id/p_feed" android:layout_width="0dp" android:layout_height="36dp"
+            <TextView android:id="@+id/p_feed" android:layout_width="0dp" android:layout_height="34dp"
                 android:layout_weight="1" android:background="@drawable/w_btn" android:gravity="center"
-                android:textColor="#FFFFFFFF" android:textSize="14sp" android:textStyle="bold" android:text="Feed" />
-            <TextView android:id="@+id/p_play" android:layout_width="0dp" android:layout_height="36dp"
-                android:layout_weight="1" android:layout_marginStart="8dp" android:background="@drawable/w_btn"
-                android:gravity="center" android:textColor="#FFFFFFFF" android:textSize="14sp" android:textStyle="bold"
-                android:text="Play" />
+                android:textColor="#FFFFFFFF" android:textSize="13sp" android:textStyle="bold" android:text="Feed" />
+            <TextView android:id="@+id/p_play" android:layout_width="0dp" android:layout_height="34dp"
+                android:layout_weight="1" android:layout_marginStart="6dp" android:background="@drawable/w_btn" android:gravity="center"
+                android:textColor="#FFFFFFFF" android:textSize="13sp" android:textStyle="bold" android:text="Play" />
+            <TextView android:id="@+id/p_wash" android:layout_width="0dp" android:layout_height="34dp"
+                android:layout_weight="1" android:layout_marginStart="6dp" android:background="@drawable/w_btn" android:gravity="center"
+                android:textColor="#FFFFFFFF" android:textSize="13sp" android:textStyle="bold" android:text="Wash" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/p_row2" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:paddingTop="6dp">
+            <TextView android:id="@+id/p_cuddle" android:layout_width="0dp" android:layout_height="34dp"
+                android:layout_weight="1" android:background="@drawable/w_btn" android:gravity="center"
+                android:textColor="#FFFFFFFF" android:textSize="13sp" android:textStyle="bold" android:text="Cuddle" />
+            <TextView android:id="@+id/p_treat" android:layout_width="0dp" android:layout_height="34dp"
+                android:layout_weight="1" android:layout_marginStart="6dp" android:background="@drawable/w_btn" android:gravity="center"
+                android:textColor="#FFFFFFFF" android:textSize="13sp" android:textStyle="bold" android:text="Treat" />
+            <TextView android:id="@+id/p_sleep" android:layout_width="0dp" android:layout_height="34dp"
+                android:layout_weight="1" android:layout_marginStart="6dp" android:background="@drawable/w_btn" android:gravity="center"
+                android:textColor="#FFFFFFFF" android:textSize="13sp" android:textStyle="bold" android:text="Sleep" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

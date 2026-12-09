@@ -5652,6 +5652,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (keepPos > 0 && listView != null) listView.setSelection(keepPos);
         if (npOpen) openNowPlaying(false);
         if (laterFor > versionCode() && updateUrl != null) { updateChip = null; showUpdateChip(); }
+        MusicWidget.setTheme(this, t.name, t.bg, t.acc, t.acc2, t.ink, t.light, prefs.getBoolean("theme_fx", true));
         refresh();
     }
 

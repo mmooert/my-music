@@ -56,6 +56,21 @@ final class ThemeFx extends View {
         for (int i = 0; i < n; i++) { px[i] = r.nextFloat(); py[i] = r.nextFloat(); ps[i] = 0.4f + r.nextFloat(); pz[i] = r.nextFloat(); pp[i] = r.nextFloat(); }
     }
 
+    /** A still frame of the theme's background with rounded corners (home-screen widgets can't move). */
+    static android.graphics.Bitmap snapshot(Context ctx, String fx, int bg, int acc, int acc2, int ink, boolean light, int w, int h, float radius) {
+        ThemeFx v = new ThemeFx(ctx, fx, bg, acc, acc2, ink, light, false);
+        v.t = fx.equals("retro") ? 4.5f : 3.3f; // retro: mid-scene, so the invaders show
+        v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
+        v.layout(0, 0, w, h);
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Path clip = new Path();
+        clip.addRoundRect(0, 0, w, h, radius, radius, Path.Direction.CW);
+        c.clipPath(clip);
+        v.draw(c);
+        return b;
+    }
+
     static int a(int c, float alpha) { return (Math.max(0, Math.min(255, (int) (alpha * 255))) << 24) | (c & 0xFFFFFF); }
 
     @Override protected void onAttachedToWindow() {

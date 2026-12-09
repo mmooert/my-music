@@ -31,6 +31,43 @@ public class MusicWidget extends AppWidgetProvider {
 
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("widget", Context.MODE_PRIVATE); }
 
+    /** The app's theme, so widgets can show a still picture of its moving background. */
+    static void setTheme(Context c, String name, int bg, int acc, int acc2, int ink, boolean light, boolean on) {
+        SharedPreferences sp = prefs(c);
+        String key = name + "|" + on;
+        if (key.equals(sp.getString("theme_key", ""))) return;
+        sp.edit().putString("theme_key", key).putString("theme", name).putInt("t_bg", bg).putInt("t_acc", acc)
+                .putInt("t_acc2", acc2).putInt("t_ink", ink).putBoolean("t_light", light).putBoolean("t_on", on).apply();
+        bgCache.clear();
+        push(c);
+        PetWidget.push(c);
+    }
+
+    static final java.util.Map<String, Bitmap> bgCache = new java.util.HashMap<>();
+
+    /** Puts the theme picture behind a widget (dark themes); otherwise keeps the accent colour. */
+    static void themeBg(Context c, RemoteViews v, int viewId, int wDp, int hDp) {
+        SharedPreferences sp = prefs(c);
+        if (sp.getBoolean("t_on", false) && !sp.getBoolean("t_light", false)) {
+            try {
+                String key = sp.getString("theme", "") + wDp + "x" + hDp;
+                Bitmap b = bgCache.get(key);
+                if (b == null) {
+                    float dens = Math.min(2f, c.getResources().getDisplayMetrics().density); // keep the picture small
+                    b = ThemeFx.snapshot(c, MainActivity.effectFor(sp.getString("theme", "")), sp.getInt("t_bg", 0xFF111111),
+                            sp.getInt("t_acc", 0xFFFF4F6D), sp.getInt("t_acc2", 0xFFFF8A5C), sp.getInt("t_ink", 0xFFFFFFFF), false,
+                            (int) (wDp * dens), (int) (hDp * dens), 22 * dens);
+                    bgCache.put(key, b);
+                }
+                v.setImageViewBitmap(viewId, b);
+                v.setInt(viewId, "setColorFilter", 0);
+                return;
+            } catch (Exception ignored) { }
+        }
+        v.setImageViewResource(viewId, R.drawable.w_bg);
+        v.setInt(viewId, "setColorFilter", sp.getInt("acc", 0xFFFF4F6D));
+    }
+
     static void push(Context c) {
         try {
             AppWidgetManager m = AppWidgetManager.getInstance(c);
@@ -51,7 +88,7 @@ public class MusicWidget extends AppWidgetProvider {
         String t = title != null ? title : sp.getString("t", "My Music");
         String a = title != null ? artist : sp.getString("a", "Tap to play");
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_cover);
-        v.setInt(R.id.c_bg, "setColorFilter", sp.getInt("acc", 0xFFFF4F6D));
+        themeBg(c, v, R.id.c_bg, 260, 260);
         v.setTextViewText(R.id.c_title, t);
         v.setTextViewText(R.id.c_artist, a);
         Bitmap b = bigArt != null ? bigArt : art;
@@ -73,7 +110,7 @@ public class MusicWidget extends AppWidgetProvider {
         boolean alive = PlaybackService.controller != null;
         String t = title != null ? title : sp.getString("t", "My Music");
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_mini);
-        v.setInt(R.id.m_bg, "setColorFilter", sp.getInt("acc", 0xFFFF4F6D));
+        themeBg(c, v, R.id.m_bg, 160, 160);
         v.setTextViewText(R.id.m_title, t);
         Bitmap b = bigArt != null ? bigArt : art;
         boolean show = alive && b != null;
@@ -92,7 +129,7 @@ public class MusicWidget extends AppWidgetProvider {
         String t = title != null ? title : sp.getString("t", "My Music");
         String a = title != null ? artist : sp.getString("a", "Tap play to start");
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_bar);
-        v.setInt(R.id.b_bg, "setColorFilter", sp.getInt("acc", 0xFFFF4F6D));
+        themeBg(c, v, R.id.b_bg, 300, 70);
         v.setTextViewText(R.id.b_title, t);
         v.setTextViewText(R.id.b_artist, a);
         if (alive && art != null) v.setImageViewBitmap(R.id.b_cover, art);
@@ -113,7 +150,7 @@ public class MusicWidget extends AppWidgetProvider {
         if (!alive && title == null && sp.getString("t", null) != null) a = "Tap play to continue";
 
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget);
-        v.setInt(R.id.w_bg, "setColorFilter", sp.getInt("acc", 0xFFFF4F6D));
+        themeBg(c, v, R.id.w_bg, 300, 150);
         v.setTextViewText(R.id.w_title, t);
         v.setTextViewText(R.id.w_artist, a);
         if (alive && art != null) {
