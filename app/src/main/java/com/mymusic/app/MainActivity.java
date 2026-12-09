@@ -1556,7 +1556,29 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(20), dp(20), dp(12));
         box.setBackground(round(t.card, 24));
-        box.addView(label("Find music", t.ink, 20, true));
+        box.addView(label("Settings", t.ink, 20, true));
+        android.content.res.ColorStateList stint = android.content.res.ColorStateList.valueOf(t.acc);
+        String[][] toggles = {{"smart_shuffle", "Smart shuffle", "Shuffle picks songs that flow into each other (similar style, not the same artist again and again)"},
+                {"smooth_fade", "Smooth transitions", "Songs fade into each other instead of stopping and starting"}};
+        for (String[] tg : toggles) {
+            android.widget.Switch sw = new android.widget.Switch(this);
+            sw.setText(tg[1]);
+            sw.setTextColor(t.ink);
+            sw.setTextSize(16);
+            sw.setThumbTintList(stint);
+            sw.setChecked(prefs.getBoolean(tg[0], true));
+            sw.setOnCheckedChangeListener((b, on) -> {
+                prefs.edit().putBoolean(tg[0], on).apply();
+                if (tg[0].equals("smart_shuffle") && shuffle) shuffleRest();
+                if (tg[0].equals("smooth_fade") && !on) releaseFade();
+            });
+            sw.setPadding(0, dp(8), 0, 0);
+            box.addView(sw);
+            box.addView(label(tg[2], t.mute, 12, false));
+        }
+        TextView findH = label("Find music", t.ink, 18, true);
+        findH.setPadding(0, dp(18), 0, 0);
+        box.addView(findH);
         TextView sub = label("My Music looks through your whole phone. Untick folders you don't want to see.", t.mute, 14, false);
         sub.setPadding(0, dp(2), 0, dp(12));
         box.addView(sub);
@@ -1974,12 +1996,35 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     /** Shuffle = a real mixed-up order: the song playing goes first, the rest get mixed. "Up next" shows that order. */
+    /** Smart shuffle: still random, but each next song is picked to flow from the last one (same style, not the same artist too often). */
+    List<Song> smartOrder(Song first, List<Song> pool) {
+        List<Song> left = new ArrayList<>(pool), out = new ArrayList<>();
+        Song last = first, before = null;
+        while (!left.isEmpty()) {
+            int best = 0, bestScore = Integer.MIN_VALUE;
+            String ls = last == null ? null : styleOf(last);
+            for (int i = 0; i < Math.min(12, left.size()); i++) {
+                Song x = left.get(i);
+                int sc = 0;
+                if (ls != null && ls.equals(styleOf(x))) sc += 3;
+                if (last != null && x.artist.equals(last.artist) && !x.artist.equals("Unknown artist")) sc += before != null && before.artist.equals(x.artist) ? -5 : 1;
+                if (sc > bestScore) { bestScore = sc; best = i; }
+            }
+            Song pick = left.remove(best);
+            out.add(pick);
+            before = last;
+            last = pick;
+        }
+        return out;
+    }
+
     void shuffleRest() {
         Song c = cur();
         if (c == null) return;
         List<Song> rest = new ArrayList<>(queue);
         rest.remove(qi);
         Collections.shuffle(rest, random);
+        if (prefs.getBoolean("smart_shuffle", true)) rest = smartOrder(c, rest);
         queue = new ArrayList<>();
         queue.add(c);
         queue.addAll(rest);
@@ -2520,7 +2565,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     boolean videoReady = false;
     int videoPos = 0;
 
-    String npBg() { return prefs.getString("np_bg", "cover"); }
+    String npBg() {
+        if (!prefs.getBoolean("np_bg_v3", false)) prefs.edit().putBoolean("np_bg_v3", true).putString("np_bg", "theme").apply();
+        return prefs.getString("np_bg", "theme");
+    }
     boolean npDisk() { return prefs.getString("np_style", "disk").equals("disk"); }
 
     void openNowPlaying(boolean animate) {
@@ -2571,13 +2619,16 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         } else if (bg.equals("colours")) {
             f.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{withAlpha(t.acc, t.light ? 90 : 120), t.bg, t.bg}));
+        } else if (bg.equals("theme")) {
+            // the theme's own moving background, like on the main screen
+            f.addView(new ThemeFx(this, effectFor(t.name), t.bg, t.acc, t.acc2, t.ink, t.light, fx()), new FrameLayout.LayoutParams(-1, -1));
         } else {
             npBgImage = new ImageView(this);
             npBgImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
             f.addView(npBgImage, new FrameLayout.LayoutParams(-1, -1));
             if (bg.equals("picture")) npBgImage.setImageBitmap(npPicture());
         }
-        if (!bg.equals("colours")) {
+        if (!bg.equals("colours") && !bg.equals("theme")) {
             View shade = new View(this);
             int dim = prefs.getInt("np_shade", 60);
             // the top stays clear so the picture/video is really seen; it only gets dark behind the buttons
@@ -2952,7 +3003,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             if (npOpen && npSleepChip != null) npSleepChip.setText(sleepLabel());
         }
         // songs fade into each other
-        int cf = prefs.getInt("fade_secs", 4) * 1000;
+        int cf = prefs.getBoolean("smooth_fade", true) ? prefs.getInt("fade_secs", 4) * 1000 : 0;
         boolean lastBeforeSleep = sleepMode == 2 || (sleepMode == 3 && qi >= queue.size() - 1) || (sleepMode == 1 && sleepAt - now < 30000);
         if (cf > 0 && fadeOld == null && !repeat && !lastBeforeSleep && queue.size() > 1 && isPlaying()) {
             try {
@@ -2984,7 +3035,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         @Override public void run() {
             if (fadeOld == null) return;
             float k = Math.min(1f, (android.os.SystemClock.elapsedRealtime() - fadeStart) / (float) fadeLen);
-            try { if (player != null) player.setVolume(k, k); fadeOld.setVolume(1 - k, 1 - k); } catch (Exception ignored) { }
+            // equal-power curve: the sound stays just as loud in the middle of the change
+            float in = (float) Math.sin(k * Math.PI / 2), out = (float) Math.cos(k * Math.PI / 2);
+            try { if (player != null) player.setVolume(in, in); fadeOld.setVolume(out, out); } catch (Exception ignored) { }
             if (k >= 1f) releaseFade(); else handler.postDelayed(this, 50);
         }
     };
@@ -3459,13 +3512,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(choiceRow(new String[]{"Normal", "Big"}, () -> big[0] ? 1 : 0, i -> big[0] = i == 1));
 
         box.addView(section("Background"));
-        final String[] keys = {"cover", "blur", "colours", "picture", "video"};
+        final String[] keys = {"theme", "cover", "blur", "colours", "picture", "video"};
         final String[] bg = {npBg()};
-        box.addView(choiceRow(new String[]{"Cover", "Blur", "Colours", "Picture", "Video"}, () -> {
+        box.addView(choiceRow(new String[]{"Theme", "Cover", "Blur", "Colours", "Picture", "Video"}, () -> {
             for (int i = 0; i < keys.length; i++) if (keys[i].equals(bg[0])) return i;
             return 0;
         }, i -> bg[0] = keys[i]));
-        box.addView(label("Cover = the song's cover, clear. Blur = blurred cover. Video plays on repeat with no sound.", t.mute, 12, false));
+        box.addView(label("Theme = your theme's moving background. Cover = the song's cover, clear. Blur = blurred cover. Video plays on repeat with no sound.", t.mute, 12, false));
         LinearLayout pickRow = new LinearLayout(this);
         pickRow.setPadding(0, dp(8), 0, 0);
         Button pic = pill(prefs.getString("np_pic", null) == null ? "Choose picture" : "Change picture", false);
@@ -3554,6 +3607,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         void drawCover(Canvas c, RectF r) {
             if (art != null) {
                 int w = art.getWidth(), h = art.getHeight(), sd = Math.min(w, h);
+                p.setShader(null);
+                p.setAlpha(255);
                 c.drawBitmap(art, new android.graphics.Rect((w - sd) / 2, (h - sd) / 2, (w - sd) / 2 + sd, (h - sd) / 2 + sd), r, p);
             } else {
                 p.setShader(new android.graphics.LinearGradient(r.left, r.top, r.right, r.bottom, t.acc2, t.acc, android.graphics.Shader.TileMode.CLAMP));
@@ -6363,13 +6418,14 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         // Wrapped button at the top left
-        Button albumsBtn = pill(icText(R.drawable.ic_auto, "Wrapped"), true);
+        Button albumsBtn = pill(TextUtils.concat(icon(R.drawable.ic_auto, 1f), " Wrapped"), true);
         albumsBtn.setContentDescription("Your Wrapped");
-        albumsBtn.setTextSize(15);
+        albumsBtn.setTextSize(13);
+        albumsBtn.setPadding(dp(12), 0, dp(14), 0);
+        albumsBtn.setMinWidth(0); albumsBtn.setMinimumWidth(0);
         albumsBtn.setOnClickListener(v -> new Wrapped(this).show());
-        LinearLayout.LayoutParams abl = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        abl.setMargins(0, 0, dp(6), 0);
-        top.addView(albumsBtn, abl);
+        top.addView(albumsBtn, new LinearLayout.LayoutParams(-2, dp(40)));
+        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         Button layoutBtn = pill(ic(grid ? R.drawable.ic_list : R.drawable.ic_grid), false);
         layoutBtn.setContentDescription(grid ? "List view" : "Grid view");
         Button themeBtn = pill(ic(R.drawable.ic_palette), false);

@@ -62,6 +62,7 @@ final class Wrapped {
     MediaPlayer clip;
     boolean resume;
     Runnable typing;
+    Button backBtn, nextBtn;
 
     int year;
     boolean soFar;
@@ -228,13 +229,28 @@ final class Wrapped {
         bl.setMargins(a.dp(6), 0, 0, 0);
         djRow.addView(bubble, bl);
         col.addView(djRow);
-        TextView hint = text("Tap the right side for next, left side to go back", 11, false, 0x99FFFFFF);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, a.dp(6), 0, 0);
-        col.addView(hint);
+        // big Back / Next buttons (you can also swipe or tap the sides)
+        LinearLayout navRow = new LinearLayout(a);
+        navRow.setPadding(0, a.dp(10), 0, 0);
+        backBtn = a.pill("‹  Back", false);
+        nextBtn = a.pill("Next  ›", true);
+        backBtn.setOnClickListener(v -> go(idx - 1));
+        nextBtn.setOnClickListener(v -> { if (idx >= slides.size() - 1) dlg.dismiss(); else go(idx + 1); });
+        LinearLayout.LayoutParams nb = new LinearLayout.LayoutParams(0, a.dp(50), 1f);
+        navRow.addView(backBtn, nb);
+        LinearLayout.LayoutParams nn = new LinearLayout.LayoutParams(0, a.dp(50), 1f);
+        nn.setMargins(a.dp(10), 0, 0, 0);
+        navRow.addView(nextBtn, nn);
+        col.addView(navRow);
 
+        final float[] downX = {0};
         stage.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_UP) { if (e.getX() < v.getWidth() / 3f) go(idx - 1); else go(idx + 1); }
+            if (e.getAction() == MotionEvent.ACTION_DOWN) downX[0] = e.getX();
+            else if (e.getAction() == MotionEvent.ACTION_UP) {
+                float dx = e.getX() - downX[0];
+                if (Math.abs(dx) > a.dp(50)) go(dx < 0 ? idx + 1 : idx - 1);         // swipe
+                else if (e.getX() < v.getWidth() / 3f) go(idx - 1); else go(idx + 1); // tap a side
+            }
             return true;
         });
 
@@ -305,6 +321,9 @@ final class Wrapped {
         if (i < 0 || i >= slides.size() || i == idx) return;
         idx = i;
         stopClip();
+        backBtn.setAlpha(idx == 0 ? 0.35f : 1f);
+        backBtn.setEnabled(idx > 0);
+        nextBtn.setText(idx >= slides.size() - 1 ? "Done" : "Next  ›");
         for (int k = 0; k < bars.getChildCount(); k++) bars.getChildAt(k).setBackground(a.round(k <= idx ? Color.WHITE : 0x44FFFFFF, 4));
         Slide s = slides.get(i);
         View v = s.view.get();
