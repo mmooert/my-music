@@ -48,6 +48,8 @@ final class ThemeFx extends View {
             case "petals": case "leaves": count = 22; break;
             case "fireflies": count = 22; break;
             case "retro": count = 60; break;
+            case "cards": count = 9; break;
+            case "chess": count = 14; break;
             default: count = 8;
         }
         Random r = new Random(fx.hashCode());
@@ -121,6 +123,8 @@ final class ThemeFx extends View {
             case "neon": neon(c, w, h); break;
             case "rain": rain(c, w, h); break;
             case "dust": dust(c, w, h); break;
+            case "cards": cards(c, w, h); break;
+            case "chess": chess(c, w, h); break;
             default: orbs(c, w, h);
         }
     }
@@ -427,6 +431,64 @@ final class ThemeFx extends View {
             p.setColor(a(ink, 0.06f + pz[i] * 0.08f));
             c.drawCircle(x, y, (1 + pz[i] * 1.8f) * d, p);
         }
+    }
+
+    // ---- Wild cards: a slowly swirling paint background, an old-TV glow, and playing cards floating by
+    static final String[] SUITS = {"\u2660", "\u2665", "\u2663", "\u2666"};
+    void cards(Canvas c, int w, int h) {
+        float cx = w / 2f, cy = h / 2f, R = (float) Math.hypot(w, h) * 0.75f;
+        for (int k = 0; k < 7; k++) { // twisting bands
+            float rr = R * (1f - k * 0.13f);
+            float ang = t * (k % 2 == 0 ? 8f : -6f) + k * 23f;
+            c.save();
+            c.rotate(ang, cx, cy);
+            p.setColor(a(k % 2 == 0 ? acc : acc2, light ? 0.10f : 0.22f));
+            c.drawOval(cx - rr, cy - rr * 0.55f, cx + rr, cy + rr * 0.55f, p);
+            c.restore();
+        }
+        p.setTextAlign(Paint.Align.CENTER);
+        for (int i = 0; i < n; i++) {
+            float cw = (34 + pz[i] * 22) * d, ch = cw * 1.4f;
+            float x = px[i] * w + (float) Math.sin(t * 0.4f + pp[i] * 6) * 18 * d;
+            float y = (1.2f - frac(py[i] + t * 0.025f * ps[i])) * (h + ch * 2) - ch;
+            c.save();
+            c.translate(x, y);
+            c.rotate((float) Math.sin(t * 0.5f + pp[i] * 9) * 18f);
+            p.setColor(a(0xFFFFFF, 0.9f));
+            c.drawRoundRect(-cw / 2, -ch / 2, cw / 2, ch / 2, 4 * d, 4 * d, p);
+            boolean red = i % 4 == 1 || i % 4 == 3;
+            p.setColor(red ? 0xFFE53935 : 0xFF1A1A2E);
+            p.setTextSize(cw * 0.6f);
+            c.drawText(SUITS[i % 4], 0, cw * 0.22f, p);
+            p.setTextSize(cw * 0.26f);
+            c.drawText(String.valueOf("A23456789JQK".charAt(i % 12)), -cw * 0.3f, -ch * 0.3f, p);
+            c.restore();
+        }
+        p.setTextAlign(Paint.Align.LEFT);
+        p.setColor(a(0x000000, 0.10f)); // old-TV lines
+        for (float y = 0; y < h; y += 3 * d) c.drawRect(0, y, w, y + d, p);
+    }
+
+    // ---- Chess: a board slowly sliding by, with pieces drifting over it
+    static final String[] PIECES = {"\u265A", "\u265B", "\u265C", "\u265D", "\u265E", "\u265F"};
+    void chess(Canvas c, int w, int h) {
+        float sq = 46 * d, off = (t * 6 * d) % (sq * 2);
+        p.setColor(a(acc, light ? 0.07f : 0.08f));
+        for (float y = -sq * 2 + off; y < h + sq; y += sq)
+            for (float x = -sq * 2 + off; x < w + sq; x += sq) {
+                int ix = Math.round((x - off) / sq), iy = Math.round((y - off) / sq);
+                if (((ix + iy) & 1) == 0) c.drawRect(x, y, x + sq, y + sq, p);
+            }
+        p.setTextAlign(Paint.Align.CENTER);
+        for (int i = 0; i < n; i++) {
+            float size = (26 + pz[i] * 30) * d;
+            float x = frac(px[i] + t * 0.008f * ps[i]) * (w + size * 2) - size;
+            float y = py[i] * h + (float) Math.sin(t * 0.5f + pp[i] * 6) * 10 * d;
+            p.setTextSize(size);
+            p.setColor(a(i % 2 == 0 ? 0xFFFFFF : acc, (light ? 0.12f : 0.16f) + pz[i] * 0.12f));
+            c.drawText(PIECES[i % PIECES.length], x, y, p);
+        }
+        p.setTextAlign(Paint.Align.LEFT);
     }
 
     // ---- Sunset and others: big soft glowing orbs drifting

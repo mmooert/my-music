@@ -133,12 +133,16 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             new Theme("Sky (light)", "#EEF5FF", "#FFFFFF", "#0F1E3A", "#6A7C99", "#2979FF", "#00BFA5", true),
             new Theme("White", "#FFFFFF", "#F2F2F2", "#111111", "#6B6B6B", "#1F1F1F", "#4A4A4A", true),
             new Theme("Dark", "#000000", "#141414", "#FFFFFF", "#9A9A9A", "#3A3A3A", "#5C5C5C", false),
+            new Theme("Wild cards", "#16193A", "#242958", "#FFFFFF", "#A9B3D9", "#FE5F55", "#2E9BFF", false),
+            new Theme("Chess", "#141210", "#26211C", "#F5EFE6", "#B5A898", "#C9A36B", "#7FA650", false),
     };
 
     /** Which moving background goes with each theme. */
     static String effectFor(String theme) {
         switch (theme) {
             case "Matrix": return "matrix";
+            case "Wild cards": return "cards";
+            case "Chess": return "chess";
             case "Retro arcade": return "retro";
             case "Synthwave": return "synth";
             case "Galaxy": return "stars";
@@ -161,7 +165,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     /** Retro arcade writes everything in pixel letters. */
     Typeface pixelFont;
-    boolean pixelText() { return t != null && t.name.equals("Retro arcade") && prefs.getBoolean("pixel_font", true); }
+    boolean pixelText() { return t != null && (t.name.equals("Retro arcade") || t.name.equals("Wild cards")) && prefs.getBoolean("pixel_font", true); }
     Typeface pixel() {
         if (pixelFont == null) { try { pixelFont = Typeface.createFromAsset(getAssets(), "fonts/PressStart2P-Regular.ttf"); } catch (Exception e) { pixelFont = Typeface.MONOSPACE; } }
         return pixelFont;
@@ -5583,6 +5587,184 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     Runnable chessRedraw;
     Chess localBoard;
     boolean vsComputer = false, computerThinking = false;
+    /** Tournament opponent playing now (-1 = normal game against the computer). */
+    int tourOpp = -1;
+    boolean tourDone = false;
+    TextView tourSay;
+
+    // name, short intro, search depth, randomness, colour, then lines: start | their move | they take | you take | they check | you check | they win | you win
+    static final String[][] TOUR = {
+            {"Pawn Pete", "Just happy to be here", "0", "220", "#8BC34A",
+                    "Hi! I only learned the rules yesterday.", "Is this how the horsey moves?|I'll just put this here.|Ooh, shiny square!",
+                    "Oops, did I take that? Sorry!", "Aww, I liked that one.", "Check! Wait, is that good?", "Eek! My king!",
+                    "I won?! I need to sit down.", "Good game! You're really good."},
+            {"Rookie Rita", "Plays fast, thinks later", "0", "70", "#FF9800",
+                    "Let's go! I play fast, so keep up.", "Speed chess, baby!|No time to think!|Boom, moved.",
+                    "Yoink!", "Hey, that was mine!", "Check! Too fast for you?", "Okay okay, slowing down…",
+                    "Speed wins again!", "Fine, you were faster in the brain."},
+            {"Bishop Bo", "Loves the long diagonals", "1", "40", "#2196F3",
+                    "Diagonals are the true path. Let us begin.", "A fine diagonal.|Patience is a bishop's best friend.|Hmm, yes.",
+                    "A clean capture, as the diagonals intended.", "You have wounded my diagonals.", "Check, my friend.", "A most rude check.",
+                    "The diagonals never lie.", "Well played. Very well played."},
+            {"Knight Nadia", "Tricky jumps and forks", "1", "14", "#9C27B0",
+                    "I hope you like surprises.", "Jump!|Did you see that coming?|Fork incoming… maybe.",
+                    "Forked and taken!", "Grr, you spotted it.", "Check! Surprise!", "Ooh, sneaky.",
+                    "Surprise! That's checkmate.", "You saw every trick. Respect."},
+            {"Grandmaster Greta", "A tournament champion", "1", "3", "#E53935",
+                    "I have won forty tournaments. Let us see your best.", "As expected.|Textbook.|You will find this move annoying.",
+                    "Material is material.", "Interesting. You may be dangerous.", "Check.", "Hm. Well calculated.",
+                    "Checkmate. Study endgames, young one.", "Remarkable. You are ready for the final boss."},
+            {"Zorg the witty alien", "Final boss from planet Plinth", "2", "0", "#00E676",
+                    "Greetings, Earthling. On my planet we play this in eleven dimensions. This will be cute.",
+                    "I have calculated 14 million futures. In most of them you trip over your own pawn.|Your king looks nervous. Is that normal for your species?|Bold move. Wrong, but bold.|My spaceship's autopilot plays better. It's a toaster.|I'd explain my plan, but your brain only has the one moon.|Beep boop. That's alien for 'oh no'. For you.",
+                    "Delicious. Tastes like pawn.|Into the tractor beam it goes!", "Hey! I was using that!|Fine. I have more at home. On Neptune.",
+                    "Check! Your king should phone home.", "Rude. I'm telling the mothership.",
+                    "Checkmate! Take me to your leader. I'll beat them too.", "Impossible! I must report this to the galaxy. You are the champion of Earth!"},
+    };
+
+    String tourLine(int opp, int k) {
+        String[] opts = TOUR[opp][5 + k].split("\\|");
+        return opts[random.nextInt(opts.length)];
+    }
+
+    void tourSay(String text) {
+        if (tourSay == null || tourOpp < 0) return;
+        tourSay.setText(text);
+        if (fx()) { tourSay.setAlpha(0f); tourSay.animate().alpha(1f).setDuration(250).start(); }
+    }
+
+    /** The tournament ladder: beat each player in turn; Zorg is the final boss. */
+    void showTournament() {
+        chessArea.removeAllViews();
+        chessRedraw = null;
+        int round = prefs.getInt("tour_round", 0), cups = prefs.getInt("tour_cups", 0);
+        chessArea.addView(label("Chess tournament", t.ink, 22, true));
+        TextView sub = label("Beat each player to go up a round. The last one is from another planet." + (cups > 0 ? "  Trophies: " + cups : ""), t.mute, 13, false);
+        sub.setPadding(0, dp(2), 0, dp(10));
+        chessArea.addView(sub);
+        for (int i = 0; i < TOUR.length; i++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            boolean beaten = i < round, next = i == round, locked = i > round;
+            row.setBackground(round(next ? withAlpha(t.acc, 60) : withAlpha(t.ink, 14), 16));
+            OpponentView av = new OpponentView(this, i);
+            row.addView(av, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            LinearLayout tx = new LinearLayout(this);
+            tx.setOrientation(LinearLayout.VERTICAL);
+            tx.setPadding(dp(12), 0, 0, 0);
+            tx.addView(label("Round " + (i + 1) + ":  " + (locked ? "???" : TOUR[i][0]), locked ? t.mute : t.ink, 15, true));
+            tx.addView(label(beaten ? "Beaten" : locked ? "Win the round before to find out" : TOUR[i][1], beaten ? t.acc : t.mute, 12, false));
+            row.addView(tx, new LinearLayout.LayoutParams(0, -2, 1f));
+            if (beaten) row.addView(label(ic(R.drawable.ic_check), t.acc, 20, true));
+            if (locked) av.setAlpha(0.3f);
+            final int k = i;
+            if (next) { row.setOnClickListener(v -> startTourGame(k)); bounce(row); }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.setMargins(0, 0, 0, dp(8));
+            chessArea.addView(row, lp);
+        }
+        Button play = pill(round < TOUR.length ? "Play round " + (round + 1) : "Start a new tournament", true);
+        Button back = pill("Back", false);
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-1, dp(48));
+        pl.setMargins(0, dp(6), 0, dp(8));
+        chessArea.addView(play, pl);
+        chessArea.addView(back, new LinearLayout.LayoutParams(-1, dp(44)));
+        play.setOnClickListener(v -> {
+            if (round >= TOUR.length) { prefs.edit().putInt("tour_round", 0).apply(); showTournament(); }
+            else startTourGame(round);
+        });
+        back.setOnClickListener(v -> showChessMenu());
+    }
+
+    void startTourGame(int opp) {
+        tourOpp = opp;
+        tourDone = false;
+        localBoard = new Chess();
+        vsComputer = true;
+        showChessBoard(false);
+        tourSay(TOUR[opp][5]);
+    }
+
+    /** Win, lose or draw in the tournament. */
+    void tourResult(String r2, boolean whiteWon) {
+        if (tourOpp < 0 || tourDone) return;
+        tourDone = true;
+        final int opp = tourOpp;
+        if (r2.equals("checkmate") && whiteWon) {
+            tourSay(TOUR[opp][12]);
+            int round = prefs.getInt("tour_round", 0);
+            if (opp == round) {
+                if (opp == TOUR.length - 1) {
+                    prefs.edit().putInt("tour_round", TOUR.length).putInt("tour_cups", prefs.getInt("tour_cups", 0) + 1).apply();
+                    handler.postDelayed(() -> { confetti(); toast("You won the tournament! Trophy earned"); }, 600);
+                } else {
+                    prefs.edit().putInt("tour_round", round + 1).apply();
+                    toast("Round " + (opp + 1) + " won! Next: round " + (opp + 2));
+                }
+            }
+        } else if (r2.equals("checkmate")) tourSay(TOUR[opp][11]);
+        else tourSay("A draw! Play the round again to go through.");
+    }
+
+    /** A little picture of each opponent; Zorg is a green alien with big eyes. */
+    class OpponentView extends View {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final int who;
+        float tt = 0;
+        ValueAnimator va;
+        OpponentView(Context c, int who) { super(c); this.who = who; }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (!fx()) return;
+            va = ValueAnimator.ofFloat(0, 1);
+            va.setDuration(2000);
+            va.setRepeatCount(ValueAnimator.INFINITE);
+            va.addUpdateListener(x -> { tt = (float) x.getAnimatedValue(); invalidate(); });
+            va.start();
+        }
+
+        @Override protected void onDetachedFromWindow() { if (va != null) va.cancel(); super.onDetachedFromWindow(); }
+
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), u = Math.min(w, h) / 100f;
+            float bob = (float) Math.sin(tt * Math.PI * 2) * 3 * u;
+            int col = Color.parseColor(TOUR[who][4]);
+            c.save();
+            c.translate((w - 100 * u) / 2, (h - 100 * u) / 2 + bob);
+            if (who == TOUR.length - 1) {
+                p.setColor(col);
+                p.setStrokeWidth(3 * u);
+                c.drawLine(38 * u, 22 * u, 28 * u, 6 * u, p);
+                c.drawLine(62 * u, 22 * u, 72 * u, 6 * u, p);
+                c.drawCircle(28 * u, 6 * u, 5 * u, p);
+                c.drawCircle(72 * u, 6 * u, 5 * u, p);
+                c.drawOval(18 * u, 16 * u, 82 * u, 96 * u, p);
+                p.setColor(0xFF111111);
+                c.save(); c.rotate(20, 36 * u, 50 * u); c.drawOval(24 * u, 40 * u, 46 * u, 62 * u, p); c.restore();
+                c.save(); c.rotate(-20, 64 * u, 50 * u); c.drawOval(54 * u, 40 * u, 76 * u, 62 * u, p); c.restore();
+                p.setColor(0xCCFFFFFF);
+                c.drawCircle(33 * u, 47 * u, 3 * u, p);
+                c.drawCircle(61 * u, 47 * u, 3 * u, p);
+                p.setColor(0xFF111111);
+                p.setStyle(Paint.Style.STROKE);
+                c.drawArc(40 * u, 66 * u, 60 * u, 80 * u, 20, 140, false, p); // smirk
+                p.setStyle(Paint.Style.FILL);
+            } else {
+                p.setColor(col);
+                c.drawCircle(50 * u, 50 * u, 46 * u, p);
+                p.setColor(0xFFFFFFFF);
+                p.setTextAlign(Paint.Align.CENTER);
+                p.setTextSize(48 * u);
+                p.setFakeBoldText(true);
+                String[] parts = TOUR[who][0].split(" ");
+                String ini = parts[0].substring(0, 1) + (parts.length > 1 ? parts[1].substring(0, 1) : "");
+                c.drawText(ini, 50 * u, 66 * u, p);
+            }
+            c.restore();
+        }
+    }
 
     ChessStore chessStore() { if (chessStore == null) chessStore = new ChessStore(this); return chessStore; }
 
@@ -5658,9 +5840,11 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         chessArea.addView(sub);
         Button create = pill(icText(R.drawable.ic_chess, "Create an online game"), true);
         Button join = pill(icText(R.drawable.ic_link, "Join with a code"), false);
+        Button tour = pill(icText(R.drawable.ic_auto, "Tournament"), false);
         Button cpu = pill(icText(R.drawable.ic_games, "Play the computer"), false);
         Button here = pill(icText(R.drawable.ic_person, "Two players on this phone"), false);
-        for (Button b0 : new Button[]{create, join, cpu, here}) {
+        tour.setOnClickListener(v -> showTournament());
+        for (Button b0 : new Button[]{create, join, tour, cpu, here}) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(48));
             lp.setMargins(0, 0, 0, dp(10));
             chessArea.addView(b0, lp);
@@ -5695,8 +5879,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     })
                     .setNegativeButton("Cancel", null).show();
         });
-        cpu.setOnClickListener(v -> { localBoard = new Chess(); vsComputer = true; showChessBoard(false); });
-        here.setOnClickListener(v -> { localBoard = new Chess(); vsComputer = false; showChessBoard(false); });
+        cpu.setOnClickListener(v -> { tourOpp = -1; localBoard = new Chess(); vsComputer = true; showChessBoard(false); });
+        here.setOnClickListener(v -> { tourOpp = -1; localBoard = new Chess(); vsComputer = false; showChessBoard(false); });
     }
 
     void showChessBoard(boolean online) {
@@ -5707,7 +5891,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
         LinearLayout info = new LinearLayout(this);
         info.setGravity(Gravity.CENTER_VERTICAL);
-        TextView codeL = label(online ? "Game code: " + st.code() : vsComputer ? "You (White) vs computer" : "Two players", t.ink, 16, true);
+        final boolean tour = !online && vsComputer && tourOpp >= 0;
+        if (tour) {
+            OpponentView ov = new OpponentView(this, tourOpp);
+            info.addView(ov, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        }
+        TextView codeL = label(online ? "Game code: " + st.code() : tour ? "  Round " + (tourOpp + 1) + ": you vs " + TOUR[tourOpp][0]
+                : vsComputer ? "You (White) vs computer" : "Two players", t.ink, 16, true);
         info.addView(codeL, new LinearLayout.LayoutParams(0, -2, 1f));
         if (online) {
             Button share = pill(icText(R.drawable.ic_link, "Share code"), false);
@@ -5719,6 +5909,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             info.addView(share);
         }
         chessArea.addView(info);
+        tourSay = null;
+        if (tour) {
+            tourSay = label("", t.ink, 14, false);
+            tourSay.setPadding(dp(14), dp(8), dp(14), dp(8));
+            tourSay.setBackground(round(withAlpha(Color.parseColor(TOUR[tourOpp][4]), 50), 14));
+            LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
+            tl.setMargins(0, dp(8), 0, 0);
+            chessArea.addView(tourSay, tl);
+        }
         TextView status = label("", t.acc, 15, true);
         status.setPadding(0, dp(8), 0, dp(8));
         chessArea.addView(status);
@@ -5752,14 +5951,16 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             else if (r2.equals("checkmate")) {
                 boolean whiteWon = !g.white;
                 s = online ? (whiteWon == st.white() ? "Checkmate! You win!" : "Checkmate. You lost this one.")
+                        : tour ? (whiteWon ? "Checkmate! You beat " + TOUR[tourOpp][0] + "!" : "Checkmate. " + TOUR[tourOpp][0] + " wins.")
                         : vsComputer ? (whiteWon ? "Checkmate! You beat the computer!" : "Checkmate. The computer wins.")
                         : (whiteWon ? "Checkmate! White wins." : "Checkmate! Black wins.");
                 if (online && whiteWon == st.white() && st.result().isEmpty()) { st.setResult("won"); ChessStore.schedule(this, false); }
             }
             else if (online) s = (myTurn ? "Your move" : "Waiting for your friend's move…") + (g.inCheck() && myTurn ? "  ·  Check!" : "");
-            else if (vsComputer) s = computerThinking ? "The computer is thinking…" : "Your move" + (g.inCheck() ? "  ·  Check!" : "");
+            else if (vsComputer) s = computerThinking ? (tour ? TOUR[tourOpp][0] + " is thinking…" : "The computer is thinking…") : "Your move" + (g.inCheck() ? "  ·  Check!" : "");
             else s = (g.white ? "White" : "Black") + " to move" + (g.inCheck() ? "  ·  Check!" : "");
             if (online && !chessLinkUp) s += "  (connecting…)";
+            if (tour && !r2.isEmpty()) tourResult(r2, !g.white);
             status.setText(s);
             chessScore.setText(online ? (st.white() ? "You: White" : "You: Black") : "");
             a.setText(online ? (res.isEmpty() && r2.isEmpty() ? "Resign" : "New game") : "New game");
@@ -5774,6 +5975,14 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 sendChess("move", m.uci());
                 if (!before.result().isEmpty()) { if (before.result().equals("checkmate")) st.setResult("won"); else st.setResult("draw"); ChessStore.schedule(this, false); confetti(); }
             } else {
+                if (tour && localBoard.result().isEmpty()) {
+                    boolean took = localBoard.b[m.to] != 0;
+                    Chess after = localBoard.copy(); after.apply(m);
+                    if (after.result().isEmpty()) {
+                        if (after.inCheck()) tourSay(tourLine(tourOpp, 5));
+                        else if (took) tourSay(tourLine(tourOpp, 3));
+                    }
+                }
                 localBoard.apply(m);
                 if (localBoard.result().equals("checkmate") && (!vsComputer || !localBoard.white)) confetti();
                 if (vsComputer && localBoard.result().isEmpty() && !localBoard.white) computerMove();
@@ -5781,6 +5990,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             chessRedraw.run();
         };
         a.setOnClickListener(v -> {
+            if (!online && tour) { startTourGame(tourOpp); return; }
             if (!online) { localBoard = new Chess(); computerThinking = false; chessRedraw.run(); return; }
             if (!st.result().isEmpty() || !st.board().result().isEmpty()) { st.clear(); stopChessNet(); ChessStore.schedule(this, false); showChessMenu(); return; }
             dialog().setTitle("Resign?").setMessage("Your friend wins this game.")
@@ -5788,6 +5998,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     .setNegativeButton("Keep playing", null).show();
         });
         b0.setOnClickListener(v -> {
+            if (!online && tour) { localBoard = null; tourOpp = -1; showTournament(); return; }
             if (!online) { localBoard = null; showChessMenu(); return; }
             dialog().setTitle("Leave this game?").setMessage("You won't be able to come back to it.")
                     .setPositiveButton("Leave", (d, w) -> { st.clear(); stopChessNet(); ChessStore.schedule(this, false); showChessMenu(); })
@@ -5800,19 +6011,29 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     void computerMove() {
         computerThinking = true;
         final Chess g = localBoard.copy();
+        final int opp = tourOpp;
+        final int depth = opp >= 0 ? Integer.parseInt(TOUR[opp][2]) : 1, noise = opp >= 0 ? Integer.parseInt(TOUR[opp][3]) + 1 : 12;
         pool.execute(() -> {
             List<Chess.Move> moves = g.legal();
             List<Chess.Move> best = new ArrayList<>();
             int bestV = Integer.MIN_VALUE;
             for (Chess.Move m : moves) {
                 Chess n = g.copy(); n.apply(m);
-                int v = -ChessCoach.search(n, 1, -1000000, 1000000) + random.nextInt(12);
+                int v = -ChessCoach.search(n, depth, -1000000, 1000000) + random.nextInt(noise);
                 if (v > bestV + 0) { bestV = v; best.clear(); best.add(m); } else if (v == bestV) best.add(m);
             }
             final Chess.Move pick = best.isEmpty() ? null : best.get(random.nextInt(best.size()));
             handler.postDelayed(() -> {
                 computerThinking = false;
-                if (pick != null && localBoard != null && localBoard.ply == g.ply) localBoard.apply(pick);
+                if (pick != null && localBoard != null && localBoard.ply == g.ply) {
+                    boolean took = localBoard.b[pick.to] != 0;
+                    localBoard.apply(pick);
+                    if (opp >= 0 && opp == tourOpp && localBoard.result().isEmpty()) {
+                        if (localBoard.inCheck()) tourSay(tourLine(opp, 4));
+                        else if (took) tourSay(tourLine(opp, 2));
+                        else if (random.nextInt(100) < (opp == TOUR.length - 1 ? 55 : 30)) tourSay(tourLine(opp, 1));
+                    }
+                }
                 if (chessRedraw != null) chessRedraw.run();
             }, 450);
         });
