@@ -325,6 +325,11 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         setupSession();
         buildUi();
         showWhatsNew();
+        live = this;
+        if (!ConvertService.running && ConvertService.hasSaved(this)) { // songs were still waiting when the app closed
+            ConvertService.loadLine(this);
+            if (!convLine.isEmpty()) { ConvertService.start(this); toast("Carrying on with " + convLine.size() + " songs to convert"); }
+        }
         if (hasPermission()) loadSongs();
         else askPermission();
         handler.post(ticker);
@@ -345,6 +350,11 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     String pendingShare;
 
     void handleIntent(Intent i) {
+        if (i != null && "mymusic.convert".equals(i.getAction())) { // tapped the converting notification
+            setIntent(new Intent(this, MainActivity.class));
+            handler.postDelayed(() -> showConvert(null, false), 300);
+            return;
+        }
         if (i != null && Intent.ACTION_SEND.equals(i.getAction())) {
             String text = i.getStringExtra(Intent.EXTRA_TEXT);
             setIntent(new Intent(this, MainActivity.class));
@@ -908,7 +918,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     /** Guesses a style folder from songs you already sorted, then from words in the name and the genre. */
-    String guessStyle(Song s, Map<String, Map<String, Integer>> known) {
+    static String guessStyle(Song s, Map<String, Map<String, Integer>> known) {
         String ar = s.artist == null ? "" : s.artist.toLowerCase(Locale.ROOT).trim();
         String text = ((s.title == null ? "" : s.title) + " " + (s.name == null ? "" : s.name)).toLowerCase(Locale.ROOT);
         if (has(text, "slowed", "sped up", "speed up", "nightcore", "hardstyle", "bass boost", "reverb", "phonk", "mashup", "8d audio", "looped", "tiktok"))
@@ -2198,6 +2208,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     @Override
     protected void onDestroy() {
+        if (live == this) live = null;
+        convertUi = null;
         handler.removeCallbacks(ticker);
         if (gameCleanup != null) gameCleanup.run();
         if (record != null) record.setSpinning(false);
@@ -3682,15 +3694,18 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
 
     // ---------- Convert: link → MP3 ----------
-    Converter converter;            // the one running now (one at a time)
+    // the line lives in ConvertService so it keeps going when the app is closed
+    static MainActivity live;       // the open app, if any
+    static volatile Converter converter;   // the one running now (one at a time)
+    static volatile String[] convItem;     // {link, name, kbps, lookup} being converted
     Runnable convertUi;             // redraws the open Convert window
-    String convStatus = "";
-    int convPercent = 0;
-    Converter.Result convResult;
-    String convLink = "";
+    static volatile String convStatus = "";
+    static volatile int convPercent = 0;
+    static volatile Converter.Result convResult;
+    static volatile String convLink = "";
     /** Songs waiting their turn: {link, name to show, kbps, look up online "1"/"0"}. */
-    final List<String[]> convLine = new ArrayList<>();
-    int convDone = 0;
+    static final List<String[]> convLine = new ArrayList<>();
+    static int convDone = 0;
 
     void showConvert(String prefill, boolean autoStart) {
         final AlertDialog[] dlg = new AlertDialog[1];
@@ -3840,7 +3855,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     TextView x = label(ic(R.drawable.ic_close), t.mute, 16, false);
                     x.setGravity(Gravity.CENTER);
                     x.setContentDescription("Take out of the line");
-                    x.setOnClickListener(v -> { convLine.remove(item); if (convertUi != null) convertUi.run(); });
+                    x.setOnClickListener(v -> { synchronized (convLine) { convLine.remove(item); } ConvertService.saveLine(this); if (convertUi != null) convertUi.run(); });
                     wr.addView(x, new LinearLayout.LayoutParams(dp(40), dp(36)));
                     waitBox.addView(wr);
                 }
@@ -4032,63 +4047,42 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         stopPreview();
         String url = Converter.findUrl(text);
         if (url == null) { toast("Paste a link first"); return; }
-        if (converter != null) {
-            // busy: wait in line
-            if (url.equals(convLink)) { toast("That one is converting now"); return; }
-            for (String[] w : convLine) if (w[0].equals(url)) { toast("Already in line"); return; }
-            convLine.add(new String[]{url, name == null ? url : name, String.valueOf(kbps), lookup ? "1" : "0"});
-            toast("Added to the line (" + convLine.size() + " waiting)");
-            if (convertUi != null) convertUi.run();
-            return;
-        }
         if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 3);
             toast("Allow it, then tap Convert again");
             return;
         }
-        final Converter cv = new Converter();
-        converter = cv;
-        convLink = name == null ? url : name;
-        convResult = null;
-        convStatus = "Starting…";
-        convPercent = 0;
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 5); // so you can see the progress when the app is closed
+        boolean busy;
+        synchronized (convLine) {
+            String[] now = convItem;
+            if (now != null && now[0].equals(url)) { toast("That one is converting now"); return; }
+            for (String[] w : convLine) if (w[0].equals(url)) { toast("Already in line"); return; }
+            busy = converter != null || ConvertService.running;
+            convLine.add(new String[]{url, name == null ? url : name, String.valueOf(kbps), lookup ? "1" : "0"});
+        }
+        if (busy) toast("Added to the line (" + convLine.size() + " waiting)");
+        else { convLink = name == null ? url : name; convResult = null; convStatus = "Starting…"; convPercent = 0; }
+        ConvertService.known = new HashMap<>(knownStyles());
+        ConvertService.start(this);
         if (convertUi != null) convertUi.run();
-        final Map<String, Map<String, Integer>> known = new HashMap<>(knownStyles());
-        new Thread(() -> {
-            Converter.Result r = cv.run(getApplicationContext(), url, kbps, lookup, new Converter.Listener() {
-                long last = 0;
-                @Override public void step(String text, int percent) {
-                    long now = System.currentTimeMillis();
-                    if (now - last < 150 && percent < 100) return;
-                    last = now;
-                    handler.post(() -> { convStatus = text; convPercent = percent; if (convertUi != null) convertUi.run(); });
-                }
-                @Override public String styleFor(String title, String artist, String genre, String fileName) {
-                    Song s = new Song();
-                    s.title = title; s.artist = artist; s.genre = genre; s.name = fileName;
-                    String st = guessStyle(s, known);
-                    return st == null ? "Not sure" : st;
-                }
-            });
-            handler.post(() -> {
-                converter = null;
-                convResult = r;
-                if (convertUi != null) convertUi.run();
-                if (r.error == null) {
-                    convDone++;
-                    if (convLine.isEmpty()) {
-                        toast(convDone > 1 ? "All done: " + convDone + " songs saved ✓" : "Saved \"" + r.title + "\" ✓");
-                        confetti();
-                        convDone = 0;
-                    }
-                    loadSongs();
-                } else if (convertUi == null) toast(r.error);
-                if (!convLine.isEmpty()) {
-                    String[] next = convLine.remove(0);
-                    handler.postDelayed(() -> startConvert(next[0], next[1], Integer.parseInt(next[2]), next[3].equals("1")), 600);
-                } else if (r.error != null) convDone = 0;
-            });
-        }, "convert").start();
+    }
+
+    /** Called by ConvertService each time a song is finished. */
+    void converted(Converter.Result r) {
+        if (convertUi != null) convertUi.run();
+        if (r.error == null) {
+            if (convLine.isEmpty() && converter == null) {
+                toast(convDone > 1 ? "All done: " + convDone + " songs saved ✓" : "Saved \"" + r.title + "\" ✓");
+                confetti();
+                convDone = 0;
+            }
+            loadSongs();
+        } else {
+            if (convertUi == null) toast(r.error);
+            if (convLine.isEmpty()) convDone = 0;
+        }
     }
 
     // ---------- updates: download the newest version and install it over this one ----------
