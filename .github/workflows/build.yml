@@ -24,6 +24,11 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > app/mymusic.keystore; fi
           if [ ! -f app/mymusic.keystore ]; then echo "::error::No signing key: updates would not install over the old app"; exit 1; fi
+      - name: What's new (from the commit message)
+        run: |
+          git log -1 --format=%b | grep '^- ' | grep -v '^- Version' > app/src/main/assets/whats_new.txt || true
+          if [ ! -s app/src/main/assets/whats_new.txt ]; then echo "- $(git log -1 --format=%s)" > app/src/main/assets/whats_new.txt; fi
+          cat app/src/main/assets/whats_new.txt
       - name: Build APK
         run: gradle assembleDebug --no-daemon
       - name: Rename APK
@@ -44,7 +49,11 @@ jobs:
           VC=$(grep -oP 'versionCode \K[0-9]+' app/build.gradle)
           VN=$(grep -oP 'versionName "\K[^"]+' app/build.gradle)
           FILES="MyMusic.apk"; if [ -f MyMusic-Motorola.apk ]; then FILES="$FILES MyMusic-Motorola.apk"; fi
+          NEWS=$(cat app/src/main/assets/whats_new.txt)
           gh release create latest $FILES --title "My Music $VN" --notes "Tap MyMusic.apk below to download the app (MyMusic-Motorola.apk for the Motorola).
+
+          What's new:
+          $NEWS
 
           Version: $VN
           Version code: $VC"

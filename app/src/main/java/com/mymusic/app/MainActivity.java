@@ -324,6 +324,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         loadStore();
         setupSession();
         buildUi();
+        showWhatsNew();
         if (hasPermission()) loadSongs();
         else askPermission();
         handler.post(ticker);
@@ -3808,14 +3809,21 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(btns);
         box.addView(label("Only for your own listening. Songs you convert stay on your phone.", t.mute, 11, false));
 
+        final ScrollView sc = new ScrollView(this);
+        final String[] lineSig = {null};
         convertUi = () -> {
+            final int keepY = sc.getScrollY(); // updates never move you back to the top
             boolean busy = converter != null;
             Converter.Result r = convResult;
             card.setVisibility(busy || r != null ? View.VISIBLE : View.GONE);
             stop.setVisibility(busy ? View.VISIBLE : View.GONE);
             go.setText(busy ? "Add to line" : r != null && r.error == null ? "Convert another" : "Convert");
-            waitBox.removeAllViews();
-            if (!convLine.isEmpty()) {
+            StringBuilder sig = new StringBuilder();
+            for (String[] it : convLine) sig.append(it[0]).append('|');
+            boolean lineChanged = !sig.toString().equals(lineSig[0]);
+            lineSig[0] = sig.toString();
+            if (lineChanged) waitBox.removeAllViews();
+            if (lineChanged && !convLine.isEmpty()) {
                 TextView wh = label("Waiting in line (" + convLine.size() + ")", t.ink, 14, true);
                 wh.setPadding(0, dp(10), 0, dp(2));
                 waitBox.addView(wh);
@@ -3846,6 +3854,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 status.setTextColor(r.error == null ? t.acc : Color.parseColor("#FF6B6B"));
             }
             if (r != null && r.cover != null) art.setImageBitmap(r.cover); else if (!busy) art.setImageDrawable(null);
+            sc.post(() -> { if (Math.abs(sc.getScrollY() - keepY) > 2) sc.scrollTo(0, keepY); });
         };
         convertUi.run();
 
@@ -3869,6 +3878,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             convQuery = text;
             prefs.edit().putBoolean("conv_music", music[0]).apply();
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(q.getWindowToken(), 0);
+            q.clearFocus(); // otherwise the window jumps back up to the search box
             sMsg.setVisibility(View.VISIBLE);
             sMsg.setText("Searching…");
             results.removeAllViews();
@@ -3892,7 +3902,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         sGo.setOnClickListener(v -> doSearch.run());
         q.setOnEditorActionListener((v, actionId, e) -> { doSearch.run(); return true; });
 
-        ScrollView sc = new ScrollView(this);
+        box.setFocusableInTouchMode(true); // taps outside the boxes take the focus away from them
         sc.addView(box);
         dlg[0] = new AlertDialog.Builder(this).setView(sc).create();
         dlg[0].setOnDismissListener(d -> { convertUi = null; stopPreview(); });
@@ -4093,6 +4103,43 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         } catch (Exception e) { return 0; }
     }
 
+    /** "- thing" lines → "• thing" lines. */
+    static String bullets(String text) {
+        StringBuilder b = new StringBuilder();
+        for (String line : text.split("\n")) {
+            String l = line.trim();
+            if (l.startsWith("- ")) b.append(b.length() > 0 ? "\n" : "").append("•  ").append(l.substring(2).trim());
+            else if (!l.isEmpty() && b.length() > 0) b.append(" ").append(l); // a wrapped line
+        }
+        return b.toString();
+    }
+
+    /** After an update: show once what it added. */
+    void showWhatsNew() {
+        int seen = prefs.getInt("seen_vc", 0);
+        int now = (int) versionCode();
+        if (seen >= now) return;
+        prefs.edit().putInt("seen_vc", now).apply();
+        if (seen == 0 && !prefs.contains("last")) return; // brand-new install: nothing to compare with
+        String txt = "";
+        try (java.io.InputStream in = getAssets().open("whats_new.txt")) {
+            txt = new String(readAll(in), "UTF-8");
+        } catch (Exception ignored) { }
+        String news = bullets(txt);
+        if (news.isEmpty()) return;
+        handler.postDelayed(() -> {
+            try { dialog().setTitle("What's new in " + versionName()).setMessage(news).setPositiveButton("Nice!", null).show(); } catch (Exception ignored) { }
+        }, 900);
+    }
+
+    static byte[] readAll(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+        return o.toByteArray();
+    }
+
     String versionName() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return "?"; }
     }
@@ -4102,10 +4149,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         AlertDialog wait = manual ? dialog().setMessage("Checking for a new version…").show() : null;
         pool.execute(() -> {
             long newest = -1;
-            String name = null, apk = null;
+            String name = null, apk = null, news = null;
             try {
                 JSONObject r = new JSONObject(httpGet(RELEASE_API));
                 String body = r.optString("body", "");
+                int a0 = body.indexOf("What's new:"), a1 = body.indexOf("Version:");
+                if (a0 >= 0 && a1 > a0) news = bullets(body.substring(a0 + 11, a1));
                 java.util.regex.Matcher m = java.util.regex.Pattern.compile("Version code:\\s*(\\d+)").matcher(body);
                 if (m.find()) newest = Long.parseLong(m.group(1));
                 java.util.regex.Matcher n = java.util.regex.Pattern.compile("Version:\\s*([0-9.]+)").matcher(body);
@@ -4117,7 +4166,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     if (a.optString("name").equals(getString(R.string.update_asset))) apk = a.optString("browser_download_url");
                 }
             } catch (Exception ignored) { }
-            final long nv = newest; final String nn = name, url = apk;
+            final long nv = newest; final String nn = name, url = apk, nw = news;
             handler.post(() -> {
                 if (wait != null) try { wait.dismiss(); } catch (Exception ignored) { }
                 if (url == null || nv < 0) { if (manual) toast("Couldn't check right now. Is the internet on?"); return; }
@@ -4128,7 +4177,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 if (updateAsked == nv && !manual) return;
                 updateAsked = nv;
                 dialog().setTitle("New version" + (nn == null ? "" : " " + nn))
-                        .setMessage("A newer My Music is ready. Your songs, favorites and albums are saved first, then it installs over this one.")
+                        .setMessage((nw == null || nw.isEmpty() ? "A newer My Music is ready." : "What's new:\n\n" + nw)
+                                + "\n\nYour songs, favorites and albums are saved first, then it installs over this one.")
                         .setPositiveButton("Save & update", (d, w) -> { hideUpdateChip(); downloadUpdate(url); })
                         .setNegativeButton("Not now", (d, w) -> { laterFor = nv; showUpdateChip(); })
                         .setCancelable(false)
