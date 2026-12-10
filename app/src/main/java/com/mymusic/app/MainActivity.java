@@ -5656,6 +5656,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     /** Tournament opponent playing now (-1 = normal game against the computer). */
     int tourOpp = -1;
     boolean tourDone = false;
+    /** Who gave up in a game on this phone ("" = nobody). */
+    String localResign = "";
     TextView tourSay;
 
     // name, short intro, search depth, randomness, colour, then lines: start | their move | they take | you take | they check | you check | they win | you win
@@ -5746,6 +5748,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     void startTourGame(int opp) {
         tourOpp = opp;
         tourDone = false;
+        localResign = "";
         localBoard = new Chess();
         vsComputer = true;
         showChessBoard(false);
@@ -5945,8 +5948,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     })
                     .setNegativeButton("Cancel", null).show();
         });
-        cpu.setOnClickListener(v -> { tourOpp = -1; localBoard = new Chess(); vsComputer = true; showChessBoard(false); });
-        here.setOnClickListener(v -> { tourOpp = -1; localBoard = new Chess(); vsComputer = false; showChessBoard(false); });
+        cpu.setOnClickListener(v -> { tourOpp = -1; localResign = ""; localBoard = new Chess(); vsComputer = true; showChessBoard(false); });
+        here.setOnClickListener(v -> { tourOpp = -1; localResign = ""; localBoard = new Chess(); vsComputer = false; showChessBoard(false); });
     }
 
     void showChessBoard(boolean online) {
@@ -6008,7 +6011,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             String res = online ? st.result() : "";
             String r2 = g.result();
             boolean myTurn = online ? (g.white == st.white()) : !(vsComputer && !g.white);
-            board.canMove = res.isEmpty() && r2.isEmpty() && myTurn && !computerThinking && (!online || st.joined() || g.ply > 0);
+            board.canMove = res.isEmpty() && r2.isEmpty() && localResign.isEmpty() && myTurn && !computerThinking && (!online || st.joined() || g.ply > 0);
             String s;
             if (online && !st.joined() && g.ply == 0) s = st.white() ? "Waiting for your friend to join with code " + st.code() : "Joining…";
             else if (res.equals("won")) s = "You win!";
@@ -6025,11 +6028,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             else if (online) s = (myTurn ? "Your move" : "Waiting for your friend's move…") + (g.inCheck() && myTurn ? "  ·  Check!" : "");
             else if (vsComputer) s = computerThinking ? (tour ? TOUR[tourOpp][0] + " is thinking…" : "The computer is thinking…") : "Your move" + (g.inCheck() ? "  ·  Check!" : "");
             else s = (g.white ? "White" : "Black") + " to move" + (g.inCheck() ? "  ·  Check!" : "");
+            if (!online && !localResign.isEmpty())
+                s = vsComputer ? "You resigned. " + (tour ? TOUR[tourOpp][0] : "The computer") + " wins." : localResign + " resigned. " + (localResign.equals("White") ? "Black" : "White") + " wins.";
             if (online && !chessLinkUp) s += "  (connecting…)";
             if (tour && !r2.isEmpty()) tourResult(r2, !g.white);
             status.setText(s);
             chessScore.setText(online ? (st.white() ? "You: White" : "You: Black") : "");
-            a.setText(online ? (res.isEmpty() && r2.isEmpty() ? "Resign" : "New game") : "New game");
+            a.setText(res.isEmpty() && r2.isEmpty() && localResign.isEmpty() && (online || g.ply > 0) ? "Resign" : "New game");
         };
         board.onMove = m -> {
             if (online) {
@@ -6056,8 +6061,24 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             chessRedraw.run();
         };
         a.setOnClickListener(v -> {
-            if (!online && tour) { startTourGame(tourOpp); return; }
-            if (!online) { localBoard = new Chess(); computerThinking = false; chessRedraw.run(); return; }
+            if (!online) {
+                Chess g = localBoard;
+                boolean over = g == null || !g.result().isEmpty() || !localResign.isEmpty() || g.ply == 0;
+                if (over) { // reset the board
+                    if (tour) { startTourGame(tourOpp); return; }
+                    localResign = ""; localBoard = new Chess(); computerThinking = false; chessRedraw.run(); return;
+                }
+                String who = vsComputer ? "You" : (g.white ? "White" : "Black");
+                dialog().setTitle("Resign?").setMessage(vsComputer ? (tour ? TOUR[tourOpp][0] : "The computer") + " wins this game." : who + " gives up this game.")
+                        .setPositiveButton("Resign", (d, w) -> {
+                            localResign = vsComputer ? "You" : who;
+                            computerThinking = false;
+                            if (tour) { tourDone = true; tourSay(TOUR[tourOpp][11]); }
+                            chessRedraw.run();
+                        })
+                        .setNegativeButton("Keep playing", null).show();
+                return;
+            }
             if (!st.result().isEmpty() || !st.board().result().isEmpty()) { st.clear(); stopChessNet(); ChessStore.schedule(this, false); showChessMenu(); return; }
             dialog().setTitle("Resign?").setMessage("Your friend wins this game.")
                     .setPositiveButton("Resign", (d, w) -> { sendChess("resign", null); st.setResult("lost"); ChessStore.schedule(this, false); chessRedraw.run(); })
@@ -6091,7 +6112,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             final Chess.Move pick = best.isEmpty() ? null : best.get(random.nextInt(best.size()));
             handler.postDelayed(() -> {
                 computerThinking = false;
-                if (pick != null && localBoard != null && localBoard.ply == g.ply) {
+                if (pick != null && localBoard != null && localBoard.ply == g.ply && localResign.isEmpty()) {
                     boolean took = localBoard.b[pick.to] != 0;
                     localBoard.apply(pick);
                     if (opp >= 0 && opp == tourOpp && localBoard.result().isEmpty()) {
