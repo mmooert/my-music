@@ -46,6 +46,7 @@ import android.text.TextWatcher;
 import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
@@ -6115,6 +6116,53 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     ScrollView chessScroll;
+
+    // ---------- swipe left / right to move between the tabs ----------
+    float swX, swY;
+    long swT;
+    boolean swOk;
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent e) {
+        try {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                swX = e.getRawX(); swY = e.getRawY(); swT = e.getEventTime();
+                swOk = content != null && !npOpen && mode != GAME && !reorder && inside(content, swX, swY) && !onScroller(content, swX, swY);
+            } else if (e.getActionMasked() == MotionEvent.ACTION_UP && swOk) {
+                swOk = false;
+                float dx = e.getRawX() - swX, dy = e.getRawY() - swY;
+                long dt = e.getEventTime() - swT;
+                if (Math.abs(dx) > dp(90) && Math.abs(dx) > Math.abs(dy) * 2 && dt < 600) swipeTab(dx < 0 ? 1 : -1);
+            }
+        } catch (Exception ignored) { }
+        return super.dispatchTouchEvent(e);
+    }
+
+    static boolean inside(View v, float x, float y) {
+        int[] at = new int[2];
+        v.getLocationOnScreen(at);
+        return x >= at[0] && x < at[0] + v.getWidth() && y >= at[1] && y < at[1] + v.getHeight();
+    }
+
+    /** Rows that scroll sideways (and sliders) keep their own swipes. */
+    static boolean onScroller(View v, float x, float y) {
+        if (v.getVisibility() != View.VISIBLE || !inside(v, x, y)) return false;
+        if (v instanceof android.widget.HorizontalScrollView || v instanceof SeekBar) return true;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) if (onScroller(g.getChildAt(i), x, y)) return true;
+        }
+        return false;
+    }
+
+    void swipeTab(int dir) {
+        int cur = mode == ALBUM ? ALBUMS : mode == RECENT ? SONGS : mode;
+        if (cur < 0 || cur > 3) return;
+        int next = cur + dir;
+        if (next < 0) return;
+        if (next == 4) { showConvert(null, false); return; }
+        setMode(next);
+    }
 
     /** Shrinks the board so the whole thing, buttons included, fits on the screen without scrolling. */
     void fitBoard(ChessView board) {
