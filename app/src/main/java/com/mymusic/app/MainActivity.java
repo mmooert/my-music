@@ -5497,6 +5497,72 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
     }
 
+    boolean cardLook() { return t != null && t.name.equals("Wild cards"); }
+
+    /** Dark writing on the white card face. */
+    void cardText(Song s, boolean cur, TextView title, TextView artist, TextView heart) {
+        boolean f = favs.contains(s.id);
+        title.setTextColor(cur ? 0xFFD32F2F : 0xFF1A1A2E);
+        artist.setTextColor(0xFF6B6B80);
+        heart.setTextColor(f ? 0xFFE53935 : 0xFF9A9AAE);
+    }
+
+    /** A playing card: white face, rank and suit in two corners. The current song gets a gold edge. */
+    class PlayCard extends android.graphics.drawable.Drawable {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final String rank, suit;
+        final boolean red, cur, small;
+        PlayCard(long id, boolean cur, boolean small) {
+            int k = (int) Math.abs(id % 52);
+            rank = new String[]{"A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"}[k % 13];
+            suit = ThemeFx.SUITS[k / 13];
+            red = k / 13 == 1 || k / 13 == 3;
+            this.cur = cur; this.small = small;
+        }
+
+        @Override public void draw(Canvas c) {
+            android.graphics.Rect b = getBounds();
+            float r = dp(small ? 10 : 14), in = dp(small ? 3 : 4);
+            RectF box = new RectF(b.left + in, b.top + in, b.right - in, b.bottom - in);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0x55000000); // shadow
+            c.drawRoundRect(box.left + dp(2), box.top + dp(3), box.right + dp(2), box.bottom + dp(3), r, r, p);
+            p.setColor(0xFFFDFBF5);
+            c.drawRoundRect(box, r, r, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(cur ? 3 : 1));
+            p.setColor(cur ? 0xFFFFC107 : 0xFFD6D3CC);
+            c.drawRoundRect(box, r, r, p);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(red ? 0xFFE53935 : 0xFF1A1A2E);
+            p.setFakeBoldText(true);
+            p.setTextAlign(Paint.Align.CENTER);
+            if (small) { // list rows: one corner on the right
+                p.setTextSize(dp(12));
+                c.drawText(rank, box.right - dp(14), box.top + dp(18), p);
+                p.setTextSize(dp(11));
+                c.drawText(suit, box.right - dp(14), box.top + dp(31), p);
+                return;
+            }
+            float cx = box.left + dp(14);
+            p.setTextSize(dp(13));
+            c.drawText(rank, cx, box.top + dp(17), p);
+            p.setTextSize(dp(11));
+            c.drawText(suit, cx + dp(rank.length() > 1 ? 15 : 12), box.top + dp(16), p);
+            c.save();
+            c.rotate(180, box.centerX(), box.centerY());
+            p.setTextSize(dp(13));
+            c.drawText(rank, cx, box.top + dp(17), p);
+            p.setTextSize(dp(11));
+            c.drawText(suit, cx + dp(rank.length() > 1 ? 15 : 12), box.top + dp(16), p);
+            c.restore();
+        }
+
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
     static int giftIcon(int g) {
         switch (PetCare.GIFTS[g]) {
             case "heart": return R.drawable.n_heart_on;
@@ -7250,6 +7316,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             up.setOnClickListener(x -> moveShown(pos, -1));
             down.setOnClickListener(x -> moveShown(pos, 1));
             ((TextView) v[3]).setText(shown.get(i).artist + "  ·  " + fmt(shown.get(i).duration));
+            if (cardLook() && !reorder) {
+                row.setPadding(dp(14), dp(10), dp(30), dp(10)); // room for the corner
+                row.setBackground(new PlayCard(shown.get(i).id, isCurrent(shown.get(i)), true));
+                cardText(shown.get(i), isCurrent(shown.get(i)), (TextView) v[2], (TextView) v[3], (TextView) v[4]);
+                return row;
+            }
+            row.setPadding(dp(10), dp(7), dp(4), dp(7));
             row.setBackground(isCurrent(shown.get(i)) ? round(withAlpha(t.acc, 36), 16) : null);
             return row;
         }
@@ -7285,6 +7358,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             Object[] v = (Object[]) card.getTag();
             Song s = shown.get(i);
             bind(s, (FrameLayout) v[1], (TextView) v[2], (TextView) v[3], (TextView) v[4], dp(240));
+            if (cardLook()) { // Wild cards theme: every song is a playing card
+                card.setPadding(dp(12), dp(30), dp(12), dp(30));
+                card.setBackground(new PlayCard(s.id, isCurrent(s), false));
+                cardText(s, isCurrent(s), (TextView) v[2], (TextView) v[3], (TextView) v[4]);
+                return card;
+            }
+            card.setPadding(dp(10), dp(10), dp(10), dp(10));
             GradientDrawable bg = round(t.card, 18);
             if (isCurrent(s)) bg.setStroke(dp(2), t.acc);
             card.setBackground(bg);
