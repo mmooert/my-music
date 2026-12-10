@@ -290,14 +290,42 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     GradientDrawable round(int color, float radius) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
-        g.setCornerRadius(dp(radius));
+        g.setCornerRadius(dp(radius) * corner());
         return g;
     }
 
     GradientDrawable grad(int a, int b, float radius) {
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{a, b});
-        g.setCornerRadius(dp(radius));
+        g.setCornerRadius(dp(radius) * corner());
         return g;
+    }
+
+    /** Each theme's whole look, not just its background: "matrix", "retro", "chess", "cards", ... */
+    String look() { return t == null ? "orbs" : effectFor(t.name); }
+
+    /** Blocky themes get square corners, bubbly ones extra round. */
+    float corner() {
+        switch (look()) {
+            case "retro": case "matrix": return 0.12f;
+            case "chess": return 0.3f;
+            case "rain": return 0.45f;
+            case "bubbles": case "snow": return 1.35f;
+            default: return 1f;
+        }
+    }
+
+    /** Each theme's lettering. */
+    Typeface themeFont(boolean bold) {
+        int st = bold ? Typeface.BOLD : Typeface.NORMAL;
+        switch (look()) {
+            case "matrix": return Typeface.create(Typeface.MONOSPACE, st);
+            case "chess": case "steam": return Typeface.create(Typeface.SERIF, st);
+            case "dust": return t.name.startsWith("Paper") ? Typeface.create(Typeface.SERIF, st) : Typeface.create("sans-serif", st);
+            case "synth": case "neon": return Typeface.create("sans-serif-condensed", Typeface.BOLD);
+            case "petals": case "leaves": return Typeface.create("casual", st);
+            case "bubbles": case "snow": return Typeface.create(bold ? "sans-serif-medium" : "sans-serif-light", Typeface.NORMAL);
+            default: return Typeface.create("sans-serif", st);
+        }
     }
 
     int withAlpha(int c, int a) { return Color.argb(a, Color.red(c), Color.green(c), Color.blue(c)); }
@@ -5499,6 +5527,159 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     boolean cardLook() { return t != null && t.name.equals("Wild cards"); }
 
+    /** The song's look in this theme, or null for the plain card. i = place in the list (for chess squares). */
+    android.graphics.drawable.Drawable songSkin(Song s, int i, boolean cur, boolean small) {
+        String lk = look();
+        if (lk.equals("cards")) return new PlayCard(s.id, cur, small);
+        if (lk.equals("dust") || lk.equals("orbs")) return null;
+        return new Skin(lk, s.id, i, cur, small);
+    }
+
+    /** Chess squares alternate light and dark like a real board. */
+    boolean lightSquare(int i) { int c = grid ? gridCols() : 1; return grid ? ((i % c) + (i / c)) % 2 == 0 : i % 2 == 0; }
+
+    /** Writing that stays readable on the skin. */
+    void skinText(Song s, int i, boolean cur, TextView title, TextView artist, TextView heart) {
+        String lk = look();
+        if (lk.equals("cards")) { cardText(s, cur, title, artist, heart); return; }
+        if (!lk.equals("chess")) return;
+        boolean light = lightSquare(i), f = favs.contains(s.id);
+        title.setTextColor(cur ? (light ? 0xFF7A4E1D : 0xFFFFE08A) : light ? 0xFF2B1D10 : 0xFFFFF6E6);
+        artist.setTextColor(light ? 0xFF6E5A44 : 0xFFEADBC4);
+        heart.setTextColor(f ? 0xFFD32F2F : light ? 0xFF8B735A : 0xFFE8D7BF);
+    }
+
+    /** Song backgrounds for every theme: neon glow, terminal box, pixel frame, frosted glass, chess square… */
+    class Skin extends android.graphics.drawable.Drawable {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final String lk;
+        final long id;
+        final int i;
+        final boolean cur, small;
+        Skin(String lk, long id, int i, boolean cur, boolean small) { this.lk = lk; this.id = id; this.i = i; this.cur = cur; this.small = small; }
+
+        @Override public void draw(Canvas c) {
+            android.graphics.Rect b = getBounds();
+            float in = dp(small ? 3 : 4), r = dp(small ? 12 : 18) * corner();
+            RectF box = new RectF(b.left + in, b.top + in, b.right - in, b.bottom - in);
+            p.setShader(null);
+            p.setStyle(Paint.Style.FILL);
+            p.setStrokeWidth(dp(1));
+            switch (lk) {
+                case "matrix": { // terminal box
+                    p.setColor(0xE6000000); c.drawRoundRect(box, r, r, p);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(cur ? 2 : 1)); p.setColor(withAlpha(t.acc, cur ? 255 : 140));
+                    c.drawRoundRect(box, r, r, p);
+                    p.setStyle(Paint.Style.FILL); p.setColor(withAlpha(t.acc, 160)); p.setTextSize(dp(10)); p.setTypeface(Typeface.MONOSPACE);
+                    c.drawText(Long.toBinaryString(Math.abs(id) % 256), box.right - dp(small ? 54 : 58), box.top + dp(13), p);
+                    break;
+                }
+                case "retro": { // double pixel frame with notched corners
+                    p.setColor(t.card); c.drawRect(box, p);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(3)); p.setColor(cur ? t.acc2 : t.acc);
+                    c.drawRect(box, p);
+                    p.setStrokeWidth(dp(1)); p.setColor(withAlpha(cur ? t.acc : t.acc2, 180));
+                    c.drawRect(box.left + dp(6), box.top + dp(6), box.right - dp(6), box.bottom - dp(6), p);
+                    p.setStyle(Paint.Style.FILL); p.setColor(t.bg);
+                    float k = dp(4);
+                    c.drawRect(box.left - dp(2), box.top - dp(2), box.left + k, box.top + k, p);
+                    c.drawRect(box.right - k, box.top - dp(2), box.right + dp(2), box.top + k, p);
+                    c.drawRect(box.left - dp(2), box.bottom - k, box.left + k, box.bottom + dp(2), p);
+                    c.drawRect(box.right - k, box.bottom - k, box.right + dp(2), box.bottom + dp(2), p);
+                    break;
+                }
+                case "synth": case "neon": { // neon tube glow
+                    p.setColor(withAlpha(t.card, 220)); c.drawRoundRect(box, r, r, p);
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setShader(new android.graphics.LinearGradient(box.left, box.top, box.right, box.bottom, t.acc, t.acc2, android.graphics.Shader.TileMode.CLAMP));
+                    float[] wd = {cur ? 10 : 7, cur ? 5 : 3.5f, 1.6f};
+                    int[] al = {cur ? 60 : 30, cur ? 120 : 70, 255};
+                    for (int k = 0; k < 3; k++) { p.setStrokeWidth(dp(wd[k])); p.setAlpha(al[k]); c.drawRoundRect(box, r, r, p); }
+                    p.setShader(null); p.setAlpha(255);
+                    break;
+                }
+                case "chess": { // a square of the board, with a faint piece
+                    boolean light = lightSquare(i);
+                    p.setColor(light ? 0xFFEEDDBB : 0xFFB58863); c.drawRoundRect(box, r, r, p);
+                    if (cur) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(3)); p.setColor(0xFFF6C344); c.drawRoundRect(box, r, r, p); p.setStyle(Paint.Style.FILL); }
+                    p.setColor(light ? 0x33000000 : 0x40FFFFFF);
+                    p.setTextSize(dp(small ? 26 : 38)); p.setTextAlign(Paint.Align.RIGHT);
+                    c.drawText(ThemeFx.PIECES[(int) (Math.abs(id) % ThemeFx.PIECES.length)], box.right - dp(6), box.top + dp(small ? 28 : 40), p);
+                    p.setTextAlign(Paint.Align.LEFT);
+                    break;
+                }
+                case "bubbles": case "snow": { // frosted glass with a shine
+                    p.setColor(t.light ? withAlpha(t.acc, 26) : 0x24FFFFFF); c.drawRoundRect(box, r, r, p);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(cur ? 2 : 1)); p.setColor(cur ? t.acc : (t.light ? withAlpha(t.acc, 70) : 0x55FFFFFF));
+                    c.drawRoundRect(box, r, r, p);
+                    p.setStyle(Paint.Style.FILL); p.setColor(0x33FFFFFF);
+                    c.drawOval(box.left + dp(10), box.top + dp(5), box.left + box.width() * 0.45f, box.top + dp(small ? 11 : 15), p);
+                    break;
+                }
+                case "embers": case "moon": { // warm glow from below
+                    p.setColor(t.card); c.drawRoundRect(box, r, r, p);
+                    p.setShader(new android.graphics.LinearGradient(0, box.bottom - box.height() * 0.6f, 0, box.bottom, 0x00000000, withAlpha(t.acc, cur ? 150 : 80), android.graphics.Shader.TileMode.CLAMP));
+                    c.drawRoundRect(box, r, r, p); p.setShader(null);
+                    p.setStyle(Paint.Style.STROKE); p.setColor(withAlpha(t.acc, cur ? 255 : 70)); p.setStrokeWidth(dp(cur ? 2 : 1));
+                    c.drawRoundRect(box, r, r, p);
+                    break;
+                }
+                case "petals": case "leaves": { // soft card with a little flower or leaf
+                    p.setColor(t.card); c.drawRoundRect(box, r, r, p);
+                    if (cur) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(t.acc); c.drawRoundRect(box, r, r, p); p.setStyle(Paint.Style.FILL); }
+                    float fx = box.right - dp(small ? 14 : 18), fy = box.top + dp(small ? 14 : 18), pr = dp(small ? 4 : 5.5f);
+                    if (lk.equals("petals")) {
+                        p.setColor(withAlpha(t.acc, 170));
+                        for (int k = 0; k < 5; k++) { double a = k * Math.PI * 2 / 5 + id % 7; c.drawCircle(fx + (float) Math.cos(a) * pr, fy + (float) Math.sin(a) * pr, pr * 0.8f, p); }
+                        p.setColor(0xFFFFF176); c.drawCircle(fx, fy, pr * 0.5f, p);
+                    } else {
+                        p.setColor(withAlpha(t.acc, 190));
+                        c.save(); c.rotate(-35, fx, fy); c.drawOval(fx - pr * 1.6f, fy - pr * 0.7f, fx + pr * 1.6f, fy + pr * 0.7f, p); c.restore();
+                    }
+                    break;
+                }
+                case "stars": case "aurora": case "sparkle": case "fireflies": { // dark glass with twinkles
+                    p.setColor(withAlpha(t.card, 230)); c.drawRoundRect(box, r, r, p);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(cur ? 2 : 1)); p.setColor(withAlpha(t.acc2, cur ? 255 : 60));
+                    c.drawRoundRect(box, r, r, p);
+                    p.setStyle(Paint.Style.FILL); p.setColor(withAlpha(t.acc2, 200));
+                    twinkle(c, box.right - dp(14), box.top + dp(14), dp(small ? 4 : 5));
+                    twinkle(c, box.right - dp(26), box.top + dp(24), dp(small ? 2 : 3));
+                    break;
+                }
+                case "steam": { // café card with a cup ring
+                    p.setColor(t.card); c.drawRoundRect(box, r, r, p);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(withAlpha(t.acc, cur ? 200 : 45));
+                    c.drawCircle(box.right - dp(small ? 16 : 22), box.top + dp(small ? 16 : 22), dp(small ? 9 : 13), p);
+                    if (cur) { p.setStrokeWidth(dp(2)); c.drawRoundRect(box, r, r, p); }
+                    break;
+                }
+                case "rain": { // brushed metal with rivets
+                    p.setShader(new android.graphics.LinearGradient(0, box.top, 0, box.bottom, Wrapped.mix(t.card, 0xFFFFFFFF, 0.08f), Wrapped.mix(t.card, 0xFF000000, 0.15f), android.graphics.Shader.TileMode.CLAMP));
+                    c.drawRoundRect(box, r, r, p); p.setShader(null);
+                    p.setColor(withAlpha(t.ink, 60));
+                    float k = dp(7);
+                    for (float[] q : new float[][]{{box.left + k, box.top + k}, {box.right - k, box.top + k}, {box.left + k, box.bottom - k}, {box.right - k, box.bottom - k}})
+                        c.drawCircle(q[0], q[1], dp(1.8f), p);
+                    if (cur) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(t.acc); c.drawRoundRect(box, r, r, p); }
+                    break;
+                }
+                default:
+                    p.setColor(t.card); c.drawRoundRect(box, r, r, p);
+            }
+        }
+
+        void twinkle(Canvas c, float x, float y, float s) {
+            Path q = new Path();
+            q.moveTo(x, y - s); q.quadTo(x, y, x + s, y); q.quadTo(x, y, x, y + s); q.quadTo(x, y, x - s, y); q.quadTo(x, y, x, y - s);
+            c.drawPath(q, p);
+        }
+
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
     /** Dark writing on the white card face. */
     void cardText(Song s, boolean cur, TextView title, TextView artist, TextView heart) {
         boolean f = favs.contains(s.id);
@@ -6696,7 +6877,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         v.setTextColor(color);
         v.setTextSize(size * textScale);
         if (pixelText()) { v.setTypeface(pixel()); v.setTextSize(size * textScale * 0.7f); v.setLineSpacing(0, 1.25f); }
-        else if (bold) v.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        else v.setTypeface(themeFont(bold));
         return v;
     }
 
@@ -6704,7 +6885,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        if (pixelText()) { b.setTypeface(pixel()); }
+        if (pixelText()) { b.setTypeface(pixel()); } else b.setTypeface(themeFont(true));
         b.setTextSize(14);
         b.setTextColor(filled ? Color.WHITE : t.ink);
         b.setStateListAnimator(null);
@@ -7337,10 +7518,11 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             up.setOnClickListener(x -> moveShown(pos, -1));
             down.setOnClickListener(x -> moveShown(pos, 1));
             ((TextView) v[3]).setText(shown.get(i).artist + "  ·  " + fmt(shown.get(i).duration));
-            if (cardLook() && !reorder) {
-                row.setPadding(dp(14), dp(10), dp(30), dp(10)); // room for the corner
-                row.setBackground(new PlayCard(shown.get(i).id, isCurrent(shown.get(i)), true));
-                cardText(shown.get(i), isCurrent(shown.get(i)), (TextView) v[2], (TextView) v[3], (TextView) v[4]);
+            android.graphics.drawable.Drawable sk = reorder ? null : songSkin(shown.get(i), i, isCurrent(shown.get(i)), true);
+            if (sk != null) {
+                row.setPadding(dp(14), dp(10), dp(cardLook() ? 30 : 12), dp(10)); // room for the corner
+                row.setBackground(sk);
+                skinText(shown.get(i), i, isCurrent(shown.get(i)), (TextView) v[2], (TextView) v[3], (TextView) v[4]);
                 return row;
             }
             row.setPadding(dp(10), dp(7), dp(4), dp(7));
@@ -7379,10 +7561,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             Object[] v = (Object[]) card.getTag();
             Song s = shown.get(i);
             bind(s, (FrameLayout) v[1], (TextView) v[2], (TextView) v[3], (TextView) v[4], dp(240));
-            if (cardLook()) { // Wild cards theme: every song is a playing card
-                card.setPadding(dp(12), dp(30), dp(12), dp(30));
-                card.setBackground(new PlayCard(s.id, isCurrent(s), false));
-                cardText(s, isCurrent(s), (TextView) v[2], (TextView) v[3], (TextView) v[4]);
+            android.graphics.drawable.Drawable sk = songSkin(s, i, isCurrent(s), false);
+            if (sk != null) { // each theme has its own look: a playing card, a chess square, a neon sign…
+                if (cardLook()) card.setPadding(dp(12), dp(30), dp(12), dp(30));
+                else card.setPadding(dp(14), dp(14), dp(14), dp(12));
+                card.setBackground(sk);
+                skinText(s, i, isCurrent(s), (TextView) v[2], (TextView) v[3], (TextView) v[4]);
                 return card;
             }
             card.setPadding(dp(10), dp(10), dp(10), dp(10));
