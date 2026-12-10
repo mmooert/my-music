@@ -65,7 +65,7 @@ public class MusicWidget extends AppWidgetProvider {
             } catch (Exception ignored) { }
         }
         v.setImageViewResource(viewId, R.drawable.w_bg);
-        v.setInt(viewId, "setColorFilter", sp.getInt("acc", 0xFFFF4F6D));
+        v.setInt(viewId, "setColorFilter", sp.getInt(sp.contains("t_acc") ? "t_acc" : "acc", 0xFFFF4F6D));
     }
 
     static void push(Context c) {

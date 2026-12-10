@@ -574,14 +574,35 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     @SuppressWarnings("deprecation")
+    int loadGen = 0;
+
+    /** Reads the song list in the background (the screen stays smooth), then shows it. */
     void loadSongs() {
-        all.clear();
-        byId.clear();
-        allFolders.clear();
-        Set<String> hidden = hiddenFolders();
-        hiddenSongs = new HashSet<>(prefs.getStringSet("hidden_songs", new HashSet<>()));
-        boolean incSystem = prefs.getBoolean("inc_system", false);
-        boolean incShort = prefs.getBoolean("inc_short", false);
+        final int gen = ++loadGen;
+        final Set<String> hidden = hiddenFolders();
+        final Set<String> hiddenS = new HashSet<>(prefs.getStringSet("hidden_songs", new HashSet<>()));
+        final boolean incSystem = prefs.getBoolean("inc_system", false);
+        final boolean incShort = prefs.getBoolean("inc_short", false);
+        new Thread(() -> {
+            final List<Song> na = new ArrayList<>();
+            final Map<Long, Song> nb = new HashMap<>();
+            final Map<String, Integer> nf = new HashMap<>();
+            readSongs(hidden, hiddenS, incSystem, incShort, na, nb, nf);
+            handler.post(() -> {
+                if (gen != loadGen || isFinishing()) return; // a newer load is on its way
+                hiddenSongs = hiddenS;
+                all.clear(); all.addAll(na);
+                byId.clear(); byId.putAll(nb);
+                allFolders.clear(); allFolders.putAll(nf);
+                styleCache.clear();
+                known = null;
+                songsLoaded();
+            });
+        }, "load-songs").start();
+    }
+
+    void readSongs(Set<String> hidden, Set<String> hiddenSongs, boolean incSystem, boolean incShort,
+                   List<Song> all, Map<Long, Song> byId, Map<String, Integer> allFolders) {
         Uri collection = Build.VERSION.SDK_INT >= 29
                 ? MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
                 : MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
@@ -629,6 +650,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 }
             }
         } catch (Exception ignored) { }
+    }
+
+    void songsLoaded() {
         loaded = true;
         remapRestored();
         decideSongRoot();
@@ -702,8 +726,19 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     // ---------- your own names and creators ----------
     static String editKey(Song s) { return (s.name == null ? "" : s.name.toLowerCase(Locale.ROOT)) + "|" + s.size; }
 
-    JSONObject edits() {
-        try { return new JSONObject(prefs.getString("edits", "{}")); } catch (Exception e) { return new JSONObject(); }
+    JSONObject edits() { return prefJson("edits"); }
+
+    /** Saved JSON (edits, lyrics, relinks…) is read once and kept until it changes, instead of being re-read for every song. */
+    final Map<String, Object[]> jsonCache = new HashMap<>();
+
+    synchronized JSONObject prefJson(String key) {
+        String raw = prefs.getString(key, "{}");
+        Object[] c = jsonCache.get(key);
+        if (c != null && (c[0] == raw || c[0].equals(raw))) return (JSONObject) c[1];
+        JSONObject o;
+        try { o = new JSONObject(raw); } catch (Exception e) { o = new JSONObject(); }
+        jsonCache.put(key, new Object[]{raw, o});
+        return o;
     }
 
     void applyEdit(Song s) {
@@ -1486,9 +1521,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         widgetSongId = -1;
     }
 
-    JSONObject relinks() {
-        try { return new JSONObject(prefs.getString("relinks", "{}")); } catch (Exception e) { return new JSONObject(); }
-    }
+    JSONObject relinks() { return prefJson("relinks"); }
 
     void relink(Song s) {
         String u = relinks().optString(editKey(s), "");
@@ -3187,7 +3220,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         return "Phone speaker";
     }
 
-    JSONObject eqAll() { try { return new JSONObject(prefs.getString("eq_cfg", "{}")); } catch (Exception e) { return new JSONObject(); } }
+    JSONObject eqAll() { return prefJson("eq_cfg"); }
 
     JSONObject eqFor(String dev) { JSONObject o = eqAll().optJSONObject(dev); return o == null ? new JSONObject() : o; }
 
@@ -3482,9 +3515,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     // ---------- lyrics ----------
-    JSONObject lyricsStore() {
-        try { return new JSONObject(prefs.getString("lyrics", "{}")); } catch (Exception e) { return new JSONObject(); }
-    }
+    JSONObject lyricsStore() { return prefJson("lyrics"); }
 
     String lyricsOf(Song s) { return s == null ? "" : lyricsStore().optString(editKey(s), ""); }
 
@@ -7052,7 +7083,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (keepPos > 0 && listView != null) listView.setSelection(keepPos);
         if (npOpen) openNowPlaying(false);
         if (laterFor > versionCode() && updateUrl != null) { updateChip = null; showUpdateChip(); }
-        MusicWidget.setTheme(this, t.name, t.bg, t.acc, t.acc2, t.ink, t.light, prefs.getBoolean("theme_fx", true));
+        Theme wt = widgetTheme();
+        MusicWidget.setTheme(this, wt.name, wt.bg, wt.acc, wt.acc2, wt.ink, wt.light, prefs.getBoolean("theme_fx", true));
         refresh();
     }
 
@@ -7349,6 +7381,39 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     // ---------- theme picker ----------
+    /** The widgets can have their own theme; "" = the same as the app. */
+    Theme widgetTheme() {
+        String n = prefs.getString("widget_theme", "");
+        for (Theme th : THEMES) if (th.name.equals(n)) return th;
+        return t;
+    }
+
+    void pickWidgetTheme(Runnable after) {
+        final AlertDialog[] dlg = new AlertDialog[1];
+        LinearLayout box = cardBox();
+        box.addView(label("Theme for the widgets", t.ink, 20, true));
+        box.addView(label("Your home-screen widgets can look different from the app.", t.mute, 13, false));
+        String cur = prefs.getString("widget_theme", "");
+        for (int i = -1; i < THEMES.length; i++) {
+            final String name = i < 0 ? "" : THEMES[i].name;
+            Button b = pill(i < 0 ? "Same as the app" : name, name.equals(cur));
+            if (!name.equals(cur)) b.setBackground(round(i < 0 ? withAlpha(t.ink, 18) : THEMES[i].card, 16));
+            if (i >= 0 && !name.equals(cur)) b.setTextColor(THEMES[i].ink);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(42));
+            lp.setMargins(0, dp(i < 0 ? 12 : 6), 0, 0);
+            box.addView(b, lp);
+            b.setOnClickListener(v -> {
+                prefs.edit().putString("widget_theme", name).apply();
+                Theme wt = widgetTheme();
+                MusicWidget.setTheme(this, wt.name, wt.bg, wt.acc, wt.acc2, wt.ink, wt.light, prefs.getBoolean("theme_fx", true));
+                toast(name.isEmpty() ? "Widgets follow the app's theme" : "Widgets: " + name);
+                dlg[0].dismiss();
+                if (after != null) after.run();
+            });
+        }
+        dlg[0] = showCard(box);
+    }
+
     void showThemes() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -7403,6 +7468,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         pixelBox.setChecked(prefs.getBoolean("pixel_font", true));
         pixelBox.setOnCheckedChangeListener((cb, on) -> { prefs.edit().putBoolean("pixel_font", on).apply(); buildUi(); });
         box.addView(pixelBox);
+        String wn = prefs.getString("widget_theme", "");
+        Button wBtn = pill("Widgets: " + (wn.isEmpty() ? "same as the app" : wn), false);
+        LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-1, dp(44));
+        wl.setMargins(0, dp(6), 0, dp(10));
+        box.addView(wBtn, wl);
+        wBtn.setOnClickListener(v -> pickWidgetTheme(() -> {
+            String n2 = prefs.getString("widget_theme", "");
+            wBtn.setText("Widgets: " + (n2.isEmpty() ? "same as the app" : n2));
+        }));
         final int curIdx = genreOn ? -1 : prefs.getInt("theme", 0);
         for (int i = 0; i < THEMES.length; i++) {
             final int idx = i;

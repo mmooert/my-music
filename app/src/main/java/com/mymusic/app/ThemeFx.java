@@ -27,6 +27,7 @@ final class ThemeFx extends View {
     final Path path = new Path();
     final long start = System.nanoTime();
     float t = 0f;
+    long lastFrame = 0;
     ValueAnimator anim;
     float[] px, py, ps, pz, pp; // particle x, y, speed, size, phase (0..1 of the view)
     int n = 0;
@@ -82,7 +83,13 @@ final class ThemeFx extends View {
         anim.setDuration(1000);
         anim.setRepeatCount(ValueAnimator.INFINITE);
         anim.setInterpolator(new LinearInterpolator());
-        anim.addUpdateListener(x -> { t = (System.nanoTime() - start) / 1e9f; invalidate(); });
+        anim.addUpdateListener(x -> {
+            long now = System.nanoTime();
+            if (now - lastFrame < 32_000_000L) return; // about 30 frames a second: smooth, and half the work
+            lastFrame = now;
+            t = (now - start) / 1e9f;
+            invalidate();
+        });
         if (getWindowVisibility() == VISIBLE) anim.start();
     }
 
