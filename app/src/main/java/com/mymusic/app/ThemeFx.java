@@ -492,7 +492,7 @@ final class ThemeFx extends View {
             float x = frac(px[i] + t * 0.008f * ps[i]) * (w + size * 2) - size;
             float y = py[i] * h + (float) Math.sin(t * 0.5f + pp[i] * 6) * 10 * d;
             p.setTextSize(size);
-            p.setColor(a(i % 2 == 0 ? 0xFFFFFF : acc, (light ? 0.12f : 0.16f) + pz[i] * 0.12f));
+            p.setColor(a(i % 2 == 0 ? 0xFFFFFF : acc, (light ? 0.05f : 0.06f) + pz[i] * 0.05f)); // faint, so they never look like they're on top
             c.drawText(PIECES[i % PIECES.length], x, y, p);
         }
         p.setTextAlign(Paint.Align.LEFT);

@@ -6103,11 +6103,35 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     void chessGame(LinearLayout box, TextView scoreView) {
         chessArea = new LinearLayout(this);
         chessArea.setOrientation(LinearLayout.VERTICAL);
-        box.addView(chessArea);
+        // scrolls when the tournament list or the menu is taller than the screen
+        chessScroll = new ScrollView(this);
+        chessScroll.setFillViewport(true);
+        chessScroll.addView(chessArea);
+        box.addView(chessScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         chessScore = scoreView;
         chessScreenOn = true;
         gameCleanup = () -> { chessScreenOn = false; chessRedraw = null; };
         if (localBoard != null) showChessBoard(false); else if (chessStore().active()) showChessBoard(true); else showChessMenu();
+    }
+
+    ScrollView chessScroll;
+
+    /** Shrinks the board so the whole thing, buttons included, fits on the screen without scrolling. */
+    void fitBoard(ChessView board) {
+        chessArea.post(() -> {
+            if (chessScroll == null || board.getParent() == null) return;
+            int used = chessArea.getPaddingTop() + chessArea.getPaddingBottom();
+            for (int k = 0; k < chessArea.getChildCount(); k++) {
+                View ch = chessArea.getChildAt(k);
+                if (ch == board || ch.getVisibility() == View.GONE) continue;
+                ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) ch.getLayoutParams();
+                used += ch.getHeight() + lp.topMargin + lp.bottomMargin;
+            }
+            int avail = chessScroll.getHeight() - used - dp(4);
+            int side = Math.max(dp(220), Math.min(chessArea.getWidth(), avail));
+            if (side != board.maxSide) { board.maxSide = side; board.requestLayout(); }
+            chessScroll.scrollTo(0, 0);
+        });
     }
 
     void showChessMenu() {
@@ -6192,7 +6216,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         chessArea.addView(info);
         tourSay = null;
         if (tour) {
-            tourSay = label("", t.ink, 14, false);
+            tourSay = label("", t.ink, 13, false);
+            tourSay.setLines(3); // same height whatever they say, so the board doesn't jump
+            tourSay.setEllipsize(TextUtils.TruncateAt.END);
+            tourSay.setGravity(Gravity.CENTER_VERTICAL);
             tourSay.setPadding(dp(14), dp(8), dp(14), dp(8));
             tourSay.setBackground(round(withAlpha(Color.parseColor(TOUR[tourOpp][4]), 50), 14));
             LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
@@ -6205,7 +6232,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
         ChessView board = new ChessView(this);
         board.flip = flip;
-        chessArea.addView(board, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams boardLp = new LinearLayout.LayoutParams(-2, -2);
+        boardLp.gravity = Gravity.CENTER_HORIZONTAL;
+        chessArea.addView(board, boardLp);
 
         LinearLayout btns = new LinearLayout(this);
         btns.setPadding(0, dp(12), 0, 0);
@@ -6304,6 +6333,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     .setNegativeButton("Stay", null).show();
         });
         chessRedraw.run();
+        fitBoard(board);
     }
 
     /** The computer looks a couple of moves ahead and plays one of its best moves. */
@@ -6366,8 +6396,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             invalidate();
         }
 
+        int maxSide = Integer.MAX_VALUE;
+
         @Override protected void onMeasure(int w, int h) {
-            int size = MeasureSpec.getSize(w);
+            int size = Math.min(MeasureSpec.getSize(w), maxSide);
             setMeasuredDimension(size, size);
         }
 
