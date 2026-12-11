@@ -1655,6 +1655,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 prefs.edit().putBoolean(tg[0], on).apply();
                 if (tg[0].equals("smart_shuffle") && shuffle) shuffleRest();
                 if (tg[0].equals("smooth_fade") && !on) releaseFade();
+                if (tg[0].equals("best_part")) { if (on) findBestPart(cur()); else showBestPart(); }
             });
             sw.setPadding(0, dp(8), 0, 0);
             box.addView(sw);
@@ -2255,6 +2256,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             int d = player.getDuration();
             seek.setMax(Math.max(d, 1));
             timeDur.setText(fmt(d));
+            showBestPart();
         }
         shufBtn.setTextColor(shuffle ? t.acc : t.mute);
         repBtn.setTextColor(repeat ? t.acc : t.mute);
@@ -2835,9 +2837,19 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         scl.setMargins(dp(8), 0, 0, 0);
         lRow.addView(npSleepChip, scl);
         panel.addView(lRow);
+        npBestChip = label("", t.ink, 13, true);
+        npBestChip.setPadding(dp(12), dp(6), dp(12), dp(6));
+        npBestChip.setBackground(round(withAlpha(0xFFFFD54F, 60), 14));
+        npBestChip.setOnClickListener(v -> { // hear it build up: start 3 seconds before
+            if (player != null && bestPart > 0) { player.seekTo(Math.max(0, bestPart - 3000)); bestShown = false; refresh(); updateSession(); }
+        });
+        LinearLayout.LayoutParams bcl = new LinearLayout.LayoutParams(-2, -2);
+        bcl.setMargins(0, dp(8), 0, 0);
+        panel.addView(npBestChip, bcl);
+        showBestPart();
 
         // seek
-        npSeek = new SeekBar(this);
+        npSeek = new MarkSeekBar(this, 0xFFFFD54F);
         npSeek.getProgressDrawable().setTint(t.ink);
         npSeek.getThumb().setTint(t.ink);
         LinearLayout.LayoutParams skp = new LinearLayout.LayoutParams(-1, -2);
@@ -3119,24 +3131,98 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     /** Works out (once per song, then remembered) where the song is at its most powerful. */
+    boolean bestBusy = false;
+    final Map<String, List<Runnable>> bestQueued = new HashMap<>(); // songs being listened to → who's waiting for the answer
+
+    /** Listens to the song (once, then remembered) to find its best part, and shows it while it plays.
+     *  Then listens to the next song in line too, so it's ready before it starts. */
     void findBestPart(Song s) {
-        if (!prefs.getBoolean("best_part", true) || s == null) return;
+        bestBusy = false;
+        if (!prefs.getBoolean("best_part", true) || s == null) { showBestPart(); return; }
         final String key = editKey(s);
         final long id = s.id;
         bestFor = id;
-        JSONObject cache = prefJson("best_parts");
-        if (cache.has(key)) { bestPart = cache.optInt(key, -1); return; }
+        JSONObject cache = prefJson("best_parts2");
+        if (cache.has(key)) { bestPart = cache.optInt(key, -1); showBestPart(); prefetchBest(); return; }
+        bestBusy = true;
+        showBestPart();
+        analyse(s, () -> {
+            if (bestFor == id) { bestPart = prefJson("best_parts2").optInt(key, -1); bestBusy = false; showBestPart(); }
+            prefetchBest();
+        });
+    }
+
+    /** One song at a time, so the phone never gets busy. */
+    void analyse(Song s, Runnable done) {
+        final String key = editKey(s);
+        List<Runnable> waiting = bestQueued.get(key);
+        if (waiting != null) { if (done != null) waiting.add(done); return; } // already listening to it: just wait for the answer
+        waiting = new ArrayList<>();
+        if (done != null) waiting.add(done);
+        bestQueued.put(key, waiting);
         new Thread(() -> {
             int ms = BestPart.find(getApplicationContext(), s.uri);
             handler.post(() -> {
+                List<Runnable> w = bestQueued.remove(key);
                 try {
-                    JSONObject c = prefJson("best_parts");
+                    JSONObject c = prefJson("best_parts2");
                     c.put(key, ms);
-                    prefs.edit().putString("best_parts", c.toString()).apply();
+                    prefs.edit().putString("best_parts2", c.toString()).apply();
                 } catch (Exception ignored) { }
-                if (bestFor == id) bestPart = ms;
+                if (w != null) for (Runnable r : w) r.run();
             });
         }, "best-part").start();
+    }
+
+    void prefetchBest() {
+        if (queue.size() < 2) return;
+        Song nx = queue.get((qi + 1) % queue.size());
+        if (nx != null && !prefJson("best_parts2").has(editKey(nx))) analyse(nx, null);
+    }
+
+    /** "Finding the best part…" while it listens, then "Best part 1:23" (tap to go there) and a star on the progress bars. */
+    void showBestPart() {
+        boolean on = prefs.getBoolean("best_part", true);
+        int mark = on && bestPart > 0 ? bestPart : -1;
+        if (seek instanceof MarkSeekBar) ((MarkSeekBar) seek).setMark(mark);
+        if (npSeek instanceof MarkSeekBar) ((MarkSeekBar) npSeek).setMark(mark);
+        if (npBestChip == null) return;
+        if (!on || (!bestBusy && bestPart <= 0)) { npBestChip.setVisibility(View.GONE); return; }
+        npBestChip.setVisibility(View.VISIBLE);
+        npBestChip.setText(bestBusy ? TextUtils.concat(icon(R.drawable.ic_auto, 1f), " Finding the best part…")
+                : TextUtils.concat(icon(R.drawable.ic_auto, 1f), " Best part " + fmt(bestPart)));
+        npBestChip.setAlpha(bestBusy ? 0.7f : 1f);
+    }
+
+    TextView npBestChip;
+
+    /** A progress bar with a little star where the song's best part starts. */
+    class MarkSeekBar extends SeekBar {
+        int mark = -1;
+        final Paint mp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final int color;
+        MarkSeekBar(Context c, int color) { super(c); this.color = color; }
+
+        void setMark(int ms) { if (ms != mark) { mark = ms; invalidate(); } }
+
+        @Override protected synchronized void onDraw(Canvas c) {
+            super.onDraw(c);
+            if (mark <= 0 || getMax() <= 1 || mark >= getMax()) return;
+            float x = getPaddingLeft() + (getWidth() - getPaddingLeft() - getPaddingRight()) * (mark / (float) getMax());
+            float cy = getHeight() / 2f, r = dp(5);
+            Path star = new Path();
+            for (int k = 0; k < 10; k++) {
+                double a = -Math.PI / 2 + k * Math.PI / 5;
+                float rr = k % 2 == 0 ? r : r * 0.45f;
+                float px = x + (float) Math.cos(a) * rr, py = cy - dp(9) + (float) Math.sin(a) * rr;
+                if (k == 0) star.moveTo(px, py); else star.lineTo(px, py);
+            }
+            star.close();
+            mp.setColor(0x66000000);
+            c.save(); c.translate(0, dp(1)); c.drawPath(star, mp); c.restore();
+            mp.setColor(color);
+            c.drawPath(star, mp);
+        }
     }
 
     /** Shakes the whole screen for a moment, then it settles back. */
@@ -7421,7 +7507,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         nowRow.addView(nowHeart, new LinearLayout.LayoutParams(dp(44), dp(44)));
         panel.addView(nowRow);
 
-        seek = new SeekBar(this);
+        seek = new MarkSeekBar(this, 0xFFFFD54F);
         seek.getProgressDrawable().setTint(t.acc);
         seek.getThumb().setTint(t.acc);
         LinearLayout.LayoutParams skp = new LinearLayout.LayoutParams(-1, -2);
