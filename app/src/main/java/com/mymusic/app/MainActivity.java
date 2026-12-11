@@ -1634,6 +1634,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     void showFindMusic() {
+        final AlertDialog[] dlg = new AlertDialog[1];
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(20), dp(20), dp(12));
@@ -1642,7 +1643,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         android.content.res.ColorStateList stint = android.content.res.ColorStateList.valueOf(t.acc);
         String[][] toggles = {{"smart_shuffle", "Smart shuffle", "Shuffle picks songs that flow into each other (similar style, not the same artist again and again)"},
                 {"smooth_fade", "Smooth transitions", "Songs fade into each other instead of stopping and starting"},
-                {"best_part", "Best part animation", "A burst of colour when a song reaches its best part (the app listens for where the song builds up and is at its strongest)"}};
+                {"best_part", "Best part animation", "When a song reaches its best part, your theme's background has its own moment: Matrix glitches and shakes, the cards shuffle, a sun sets on a beach… (the app listens for where the song builds up and is at its strongest)"}};
         for (String[] tg : toggles) {
             android.widget.Switch sw = new android.widget.Switch(this);
             sw.setText(tg[1]);
@@ -1658,6 +1659,14 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             sw.setPadding(0, dp(8), 0, 0);
             box.addView(sw);
             box.addView(label(tg[2], t.mute, 12, false));
+            if (tg[0].equals("best_part")) {
+                Button show = pill("Show me", false);
+                show.setTextSize(13);
+                LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-2, dp(38));
+                sl.setMargins(0, dp(6), 0, 0);
+                box.addView(show, sl);
+                show.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); handler.postDelayed(this::bestPartFx, 350); });
+            }
         }
         TextView findH = label("Find music", t.ink, 18, true);
         findH.setPadding(0, dp(18), 0, 0);
@@ -1715,7 +1724,6 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         };
         drawTrees[0].run();
 
-        final AlertDialog[] dlg = new AlertDialog[1];
         Button add = pill("＋ Add a folder", false);
         add.setOnClickListener(v -> {
             saveHidden(hidden);
@@ -3131,10 +3139,28 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }, "best-part").start();
     }
 
-    /** The celebration: a burst of colour, a pulse and a little "Best part!" sign. */
+    /** Shakes the whole screen for a moment, then it settles back. */
+    void shakeScreen() {
+        ValueAnimator va = ValueAnimator.ofFloat(1f, 0f);
+        va.setDuration(1300);
+        va.addUpdateListener(x -> {
+            float k = (float) x.getAnimatedValue();
+            screen.setTranslationX((float) (Math.random() * 2 - 1) * dp(7) * k);
+            screen.setTranslationY((float) (Math.random() * 2 - 1) * dp(5) * k);
+        });
+        va.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator a) { screen.setTranslationX(0); screen.setTranslationY(0); }
+        });
+        va.start();
+    }
+
+    /** The celebration: the theme's own moment, a pulse and a little "Best part!" sign. */
     void bestPartFx() {
         if (screen == null) return;
-        confetti();
+        // the theme's own moment (code rain glitches, cards shuffle, the sun sets on a beach…); confetti if the background isn't moving
+        if (!fx() || !ThemeFx.boostAll()) confetti();
+        String lk = look();
+        if (fx() && (lk.equals("matrix") || lk.equals("neon") || lk.equals("rain") || lk.equals("retro"))) shakeScreen();
         if (npStage != null && npOpen) {
             npStage.animate().scaleX(1.08f).scaleY(1.08f).setDuration(220).withEndAction(() -> npStage.animate().scaleX(1f).scaleY(1f).setDuration(400).start()).start();
         }

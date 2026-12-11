@@ -28,6 +28,39 @@ final class ThemeFx extends View {
     final long start = System.nanoTime();
     float t = 0f;
     long lastFrame = 0;
+    // ---- the best part of a song: the background goes wild for a few seconds, then settles back
+    static final java.util.Set<ThemeFx> live = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    static final float BOOST_LEN = 6f;
+    long boostAt = 0;
+    float bl = 0f, bs = 0f; // how strong the moment is now (0..1), seconds since it started
+
+    /** Starts the theme's own best-part moment on every moving background. True if one is on screen. */
+    static boolean boostAll() {
+        boolean shown = false;
+        for (ThemeFx v : new java.util.ArrayList<>(live)) {
+            if (v.anim == null || !v.isShown()) continue;
+            v.boostAt = System.nanoTime();
+            shown = true;
+        }
+        return shown;
+    }
+
+    void boostLevel() {
+        if (boostAt == 0) { bl = 0; return; }
+        bs = (System.nanoTime() - boostAt) / 1e9f;
+        if (bs > BOOST_LEN) { bl = 0; boostAt = 0; return; }
+        bl = bs < 0.5f ? bs / 0.5f : bs > BOOST_LEN - 1.6f ? (BOOST_LEN - bs) / 1.6f : 1f;
+        bl = bl * bl * (3 - 2 * bl); // smooth in and out
+    }
+
+    /** How much faster the background runs at the peak. */
+    float boostSpeed() {
+        switch (fx) {
+            case "matrix": return 5f;
+            case "cards": case "chess": case "stars": case "orbs": case "dust": return 0f;
+            default: return 3f;
+        }
+    }
     ValueAnimator anim;
     float[] px, py, ps, pz, pp; // particle x, y, speed, size, phase (0..1 of the view)
     int n = 0;
@@ -86,11 +119,13 @@ final class ThemeFx extends View {
         anim.addUpdateListener(x -> {
             long now = System.nanoTime();
             if (now - lastFrame < 32_000_000L) return; // about 30 frames a second: smooth, and half the work
+            float dt = lastFrame == 0 ? 0.033f : Math.min(0.1f, (now - lastFrame) / 1e9f);
             lastFrame = now;
-            t = (now - start) / 1e9f;
+            t += dt * (1f + boostSpeed() * bl); // runs faster during a song's best part
             invalidate();
         });
         if (getWindowVisibility() == VISIBLE) anim.start();
+        live.add(this);
     }
 
     @Override protected void onWindowVisibilityChanged(int v) {
@@ -100,6 +135,7 @@ final class ThemeFx extends View {
     }
 
     @Override protected void onDetachedFromWindow() {
+        live.remove(this);
         if (anim != null) anim.cancel();
         super.onDetachedFromWindow();
     }
@@ -112,6 +148,7 @@ final class ThemeFx extends View {
         if (w == 0 || h == 0) return;
         p.setShader(null);
         p.setStyle(Paint.Style.FILL);
+        boostLevel();
         switch (fx) {
             case "matrix": matrix(c, w, h); break;
             case "retro": retro(c, w, h); break;
@@ -134,6 +171,134 @@ final class ThemeFx extends View {
             case "chess": chess(c, w, h); break;
             default: orbs(c, w, h);
         }
+        if (bl > 0) { p.setShader(null); p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.LEFT); boost(c, w, h); p.setShader(null); }
+    }
+
+    /** Each theme's own best-part moment, drawn over its background. */
+    void boost(Canvas c, int w, int h) {
+        float b = bl;
+        switch (fx) {
+            case "matrix": { // glitch bands tearing across the code
+                java.util.Random r = new java.util.Random((long) (bs * 12));
+                for (int i = 0; i < 6; i++) {
+                    float y = r.nextFloat() * h, hh = (4 + r.nextFloat() * 26) * d;
+                    p.setColor(a(i % 2 == 0 ? acc : 0xCCFFCC, 0.18f * b));
+                    c.drawRect(0, y, w, y + hh, p);
+                }
+                break;
+            }
+            case "stars": { // warp speed: stars stretch into streaks rushing past
+                float cx = w / 2f, cy = h / 2f, maxR = (float) Math.hypot(w, h) / 2f;
+                p.setStrokeWidth(1.6f * d);
+                for (int i = 0; i < n; i++) {
+                    double ang = pp[i] * Math.PI * 2;
+                    float r0 = frac(pz[i] + bs * (0.5f + ps[i] * 0.6f)) * maxR, len = (20 + 90 * pz[i]) * d * b;
+                    float x0 = cx + (float) Math.cos(ang) * r0, y0 = cy + (float) Math.sin(ang) * r0;
+                    float x1 = cx + (float) Math.cos(ang) * (r0 + len), y1 = cy + (float) Math.sin(ang) * (r0 + len);
+                    p.setColor(a(i % 5 == 0 ? acc2 : ink, 0.7f * b));
+                    c.drawLine(x0, y0, x1, y1, p);
+                }
+                break;
+            }
+            case "orbs": sunsetBeach(c, w, h, b); break; // the sun sets over a beach
+            case "rain": { // thunder: lightning flashes
+                float f = flash(bs, 0.15f) + flash(bs, 0.45f) * 0.6f + flash(bs, 2.4f) + flash(bs, 4.1f) * 0.7f;
+                if (f > 0) { p.setColor(a(0xFFFFFF, Math.min(0.55f, f * 0.55f) * b)); c.drawRect(0, 0, w, h, p); }
+                break;
+            }
+            case "neon": { // the neon flickers like a sign going haywire
+                float f = (float) Math.abs(Math.sin(bs * 23) * Math.sin(bs * 7.3));
+                p.setColor(a(((int) (bs * 4)) % 2 == 0 ? acc : acc2, 0.22f * f * b));
+                c.drawRect(0, 0, w, h, p);
+                break;
+            }
+            case "moon": { // the blood moon swells and glows
+                float cx = w * 0.78f, cy = h * 0.16f, r = (60 + 120 * b) * d;
+                p.setShader(new RadialGradient(cx, cy, r, a(acc, 0.55f * b), a(acc, 0), Shader.TileMode.CLAMP));
+                c.drawCircle(cx, cy, r, p);
+                break;
+            }
+            case "embers": case "synth": case "steam": { // heat rising from the bottom
+                p.setShader(new LinearGradient(0, h, 0, h * 0.35f, a(acc, 0.45f * b), a(acc, 0), Shader.TileMode.CLAMP));
+                c.drawRect(0, 0, w, h, p);
+                break;
+            }
+            case "dust": case "bubbles": { // rings rippling out, like a drop in water
+                p.setStyle(Paint.Style.STROKE);
+                for (int k = 0; k < 4; k++) {
+                    float q = frac(bs * 0.45f + k * 0.25f), r = q * (float) Math.hypot(w, h) * 0.6f;
+                    p.setStrokeWidth((3 - 2 * q) * d);
+                    p.setColor(a(k % 2 == 0 ? acc : acc2, 0.5f * (1 - q) * b));
+                    c.drawCircle(w / 2f, h * 0.45f, r, p);
+                }
+                p.setStyle(Paint.Style.FILL);
+                break;
+            }
+            case "sparkle": case "retro": { // a burst of light rays spinning from the middle
+                float cx = w / 2f, cy = h * 0.42f, R = (float) Math.hypot(w, h);
+                c.save();
+                c.rotate(bs * 25, cx, cy);
+                for (int k = 0; k < 12; k++) {
+                    Path ray = new Path();
+                    double a0 = k * Math.PI / 6, a1 = a0 + 0.12;
+                    ray.moveTo(cx, cy);
+                    ray.lineTo(cx + (float) Math.cos(a0) * R, cy + (float) Math.sin(a0) * R);
+                    ray.lineTo(cx + (float) Math.cos(a1) * R, cy + (float) Math.sin(a1) * R);
+                    ray.close();
+                    p.setColor(a(k % 2 == 0 ? acc : acc2, 0.12f * b));
+                    c.drawPath(ray, p);
+                }
+                c.restore();
+                break;
+            }
+            case "cards": case "chess": break; // drawn in their own scenes (shuffling cards, pieces in a ring)
+            default: { // a soft glow pulsing from the middle
+                float pulse = 0.7f + 0.3f * (float) Math.sin(bs * 6);
+                float r = (float) Math.hypot(w, h) * 0.55f;
+                p.setShader(new RadialGradient(w / 2f, h * 0.45f, r, a(acc2, 0.35f * b * pulse), a(acc2, 0), Shader.TileMode.CLAMP));
+                c.drawRect(0, 0, w, h, p);
+            }
+        }
+    }
+
+    static float flash(float s, float at) { float k = s - at; return k < 0 || k > 0.25f ? 0 : 1 - k / 0.25f; }
+
+    /** Sunset: a sky turning orange and purple, the sun sinking into the sea, its shimmer on the water, a strip of beach. */
+    void sunsetBeach(Canvas c, int w, int h, float b) {
+        float horizon = h * 0.62f, prog = Math.min(1f, bs / (BOOST_LEN - 0.8f));
+        p.setShader(new LinearGradient(0, 0, 0, horizon, new int[]{a(0x2B1055, b), a(0xC0396B, b), a(0xFF8C5A, b), a(0xFFC37A, b)},
+                new float[]{0f, 0.45f, 0.8f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, horizon, p);
+        float sr = w * 0.17f, sx = w / 2f, sy = horizon - sr * 1.6f + prog * sr * 2.2f;
+        p.setShader(new RadialGradient(sx, sy, sr * 2.4f, a(0xFFD27F, 0.55f * b), a(0xFFD27F, 0), Shader.TileMode.CLAMP));
+        c.drawCircle(sx, sy, sr * 2.4f, p);
+        p.setShader(null);
+        c.save();
+        c.clipRect(0, 0, w, horizon);
+        p.setColor(a(0xFFE29A, b));
+        c.drawCircle(sx, sy, sr, p);
+        c.restore();
+        float beach = h * 0.86f;
+        p.setShader(new LinearGradient(0, horizon, 0, beach, a(0x2E3F6E, b), a(0x101B33, b), Shader.TileMode.CLAMP));
+        c.drawRect(0, horizon, w, beach, p);
+        p.setShader(null);
+        for (int k = 0; k < 9; k++) { // the sun's shimmer on the water
+            float y = horizon + (k + 1) * (beach - horizon) / 11f;
+            float half = sr * (1.1f - k * 0.09f) * (0.75f + 0.25f * (float) Math.sin(bs * 5 + k));
+            p.setColor(a(0xFFC37A, (0.55f - k * 0.05f) * b * (1 - prog * 0.4f)));
+            c.drawRoundRect(sx - half, y, sx + half, y + 2.5f * d, 2 * d, 2 * d, p);
+        }
+        p.setColor(a(0xE2B97F, b));
+        Path sand = new Path();
+        sand.moveTo(0, beach);
+        sand.quadTo(w * 0.5f, beach - 14 * d, w, beach + 6 * d);
+        sand.lineTo(w, h);
+        sand.lineTo(0, h);
+        sand.close();
+        c.drawPath(sand, p);
+        p.setColor(a(0xFFFFFF, 0.5f * b)); // a wave rolling onto the sand
+        float wv = (float) Math.sin(bs * 1.6f) * 8 * d;
+        c.drawRect(0, beach - 2 * d + wv * 0.3f, w, beach + 1 * d + wv * 0.3f, p);
     }
 
     // ---- Matrix: falling 0s and 1s
@@ -458,9 +623,18 @@ final class ThemeFx extends View {
             float cw = (34 + pz[i] * 22) * d, ch = cw * 1.4f;
             float x = px[i] * w + (float) Math.sin(t * 0.4f + pp[i] * 6) * 18 * d;
             float y = (1.2f - frac(py[i] + t * 0.025f * ps[i])) * (h + ch * 2) - ch;
+            float rot = (float) Math.sin(t * 0.5f + pp[i] * 9) * 18f;
+            if (bl > 0) { // best part: the cards fly into a whirl and shuffle round each other, then drift back
+                double ang = i * Math.PI * 2 / n + bs * 3.2 + (i % 2 == 0 ? 0 : Math.sin(bs * 4) * 0.6);
+                float rr = Math.min(w, h) * (0.28f + 0.06f * (float) Math.sin(bs * 5 + i));
+                float tx = w / 2f + (float) Math.cos(ang) * rr, ty = h * 0.45f + (float) Math.sin(ang) * rr * 0.75f;
+                x += (tx - x) * bl;
+                y += (ty - y) * bl;
+                rot += (bs * 360 * (i % 2 == 0 ? 1 : -1)) * bl;
+            }
             c.save();
             c.translate(x, y);
-            c.rotate((float) Math.sin(t * 0.5f + pp[i] * 9) * 18f);
+            c.rotate(rot);
             p.setColor(a(0xFFFFFF, 0.9f));
             c.drawRoundRect(-cw / 2, -ch / 2, cw / 2, ch / 2, 4 * d, 4 * d, p);
             boolean red = i % 4 == 1 || i % 4 == 3;
@@ -491,8 +665,17 @@ final class ThemeFx extends View {
             float size = (26 + pz[i] * 30) * d;
             float x = frac(px[i] + t * 0.008f * ps[i]) * (w + size * 2) - size;
             float y = py[i] * h + (float) Math.sin(t * 0.5f + pp[i] * 6) * 10 * d;
+            float al = (light ? 0.05f : 0.06f) + pz[i] * 0.05f; // faint, so they never look like they're on top
+            if (bl > 0) { // best part: the pieces march into a spinning ring and light up
+                double ang = i * Math.PI * 2 / n + bs * 1.8;
+                float rr = Math.min(w, h) * 0.33f;
+                x += (w / 2f + (float) Math.cos(ang) * rr - x) * bl;
+                y += (h * 0.45f + (float) Math.sin(ang) * rr - y) * bl;
+                size *= 1 + 0.5f * bl;
+                al += 0.3f * bl;
+            }
             p.setTextSize(size);
-            p.setColor(a(i % 2 == 0 ? 0xFFFFFF : acc, (light ? 0.05f : 0.06f) + pz[i] * 0.05f)); // faint, so they never look like they're on top
+            p.setColor(a(i % 2 == 0 ? 0xFFFFFF : acc, al));
             c.drawText(PIECES[i % PIECES.length], x, y, p);
         }
         p.setTextAlign(Paint.Align.LEFT);
