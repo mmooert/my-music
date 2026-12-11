@@ -1643,7 +1643,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         android.content.res.ColorStateList stint = android.content.res.ColorStateList.valueOf(t.acc);
         String[][] toggles = {{"smart_shuffle", "Smart shuffle", "Shuffle picks songs that flow into each other (similar style, not the same artist again and again)"},
                 {"smooth_fade", "Smooth transitions", "Songs fade into each other instead of stopping and starting"},
-                {"best_part", "Best part animation", "When a song reaches its best part, your theme's background has its own moment: Matrix glitches and shakes, the cards shuffle, a sun sets on a beach… (the app listens for where the song builds up and is at its strongest)"}};
+                {"best_part", "Best part animation", "When a song reaches its best part, your theme has its own moment: in Wild cards the album covers shuffle, Matrix glitches and shakes, the sun sets on a beach and the covers sink with it… (the app listens for where the song builds up and is at its strongest)"}};
         for (String[] tg : toggles) {
             android.widget.Switch sw = new android.widget.Switch(this);
             sw.setText(tg[1]);
@@ -3225,6 +3225,156 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
     }
 
+    ValueAnimator coverAnim;
+
+    /** At the best part the album covers on screen move in the theme's own way, then settle back:
+     *  cards shuffle, Matrix glitches, Sunset sinks like the sun, Chess hops like knights… (Dark and White stay still). */
+    void coverFx() {
+        if (t.name.equals("Dark") || t.name.equals("White")) return;
+        final List<View> kids = new ArrayList<>();
+        final boolean single;
+        if (npOpen && npStage != null) { kids.add(npStage); single = true; }
+        else if (listView != null && listView.getVisibility() == View.VISIBLE) {
+            for (int i = 0; i < listView.getChildCount(); i++) kids.add(listView.getChildAt(i));
+            single = false;
+        } else return;
+        if (kids.isEmpty()) return;
+        if (coverAnim != null) coverAnim.cancel();
+        final String lk = look();
+        final int n = kids.size(), cols = single ? 1 : (grid ? gridCols() : 1);
+        final float D = 4.0f;
+        // card shuffle: two rounds of swapping places
+        final int[] p1 = derange(n), p2 = derange(n);
+        final float[] lx = new float[n], ly = new float[n];
+        for (int i = 0; i < n; i++) { lx[i] = kids.get(i).getLeft(); ly[i] = kids.get(i).getTop(); }
+        for (View v : kids) v.setCameraDistance(9000 * getResources().getDisplayMetrics().density);
+        coverAnim = ValueAnimator.ofFloat(0f, D);
+        coverAnim.setDuration((long) (D * 1000));
+        coverAnim.setInterpolator(new android.view.animation.LinearInterpolator());
+        coverAnim.addUpdateListener(x -> {
+            float tt = (float) x.getAnimatedValue();
+            float e = tt < 0.4f ? tt / 0.4f : tt > D - 0.9f ? (D - tt) / 0.9f : 1f;
+            e = e * e * (3 - 2 * e);
+            for (int i = 0; i < n; i++) {
+                View v = kids.get(i);
+                int col = i % cols, row = i / cols;
+                float tx = 0, ty = 0, rot = 0, roty = 0, sc = 1, al = 1, tz = 0;
+                switch (lk) {
+                    case "cards": { // shuffle: swap places twice, spinning, then deal back
+                        float mx, my;
+                        if (single) { roty = 720 * smooth((tt - 0.3f) / 2.6f); break; }
+                        float a1 = smooth((tt - 0.3f) / 0.9f), a2 = smooth((tt - 1.5f) / 0.9f), a3 = smooth((tt - 2.8f) / 0.8f);
+                        float x1 = lx[p1[i]] - lx[i], y1 = ly[p1[i]] - ly[i], x2 = lx[p2[i]] - lx[i], y2 = ly[p2[i]] - ly[i];
+                        mx = x1 * a1 + (x2 - x1) * a2 - x2 * a3;
+                        my = y1 * a1 + (y2 - y1) * a2 - y2 * a3;
+                        tx = mx; ty = my;
+                        rot = (float) Math.sin(Math.PI * (a1 + a2 + a3)) * 22 * (i % 2 == 0 ? 1 : -1);
+                        tz = dp(8) * e;
+                        break;
+                    }
+                    case "matrix": { // glitch: jitter and flicker
+                        java.util.Random r = new java.util.Random((long) (tt * 20) * 31 + i);
+                        tx = e * (r.nextFloat() - 0.5f) * dp(16) * (r.nextInt(6) == 0 ? 3 : 1);
+                        al = 1 - e * (r.nextInt(4) == 0 ? 0.5f : 0.1f);
+                        break;
+                    }
+                    case "chess": { // knight hops: an L-shaped jump and back
+                        float ph = smooth((tt - 0.3f - (i % 3) * 0.15f) / 1.0f) - smooth((tt - 2.2f - (i % 3) * 0.15f) / 1.0f);
+                        float w = v.getWidth(), h = v.getHeight();
+                        tx = ph * w * 0.5f * (i % 2 == 0 ? 1 : -1);
+                        ty = ph * h * 0.35f * (row % 2 == 0 ? 1 : -1) - (float) Math.sin(Math.PI * Math.min(1, ph)) * dp(18);
+                        tz = dp(6) * e;
+                        break;
+                    }
+                    case "retro": { // march like space invaders, in pixel steps
+                        float step = (float) Math.floor(tt * 3);
+                        tx = e * ((step % 4 < 2) ? dp(12) : -dp(12));
+                        ty = e * (step % 2) * dp(4);
+                        break;
+                    }
+                    case "synth": case "neon": case "moon": { // pulse to the beat
+                        sc = 1 + e * 0.08f * (float) Math.abs(Math.sin(tt * Math.PI * 2));
+                        if (lk.equals("neon")) al = 1 - e * 0.3f * (float) Math.abs(Math.sin(tt * 23 + i) * Math.sin(tt * 7));
+                        break;
+                    }
+                    case "stars": // zero gravity: floating and turning slowly
+                        tx = e * (float) Math.sin(tt * 1.3 + i) * dp(10);
+                        ty = e * (float) Math.cos(tt * 1.1 + i * 1.7) * dp(10);
+                        rot = e * (float) Math.sin(tt + i) * 8;
+                        break;
+                    case "bubbles": // float up and wobble
+                        ty = -e * dp(16) * (0.5f + 0.5f * (float) Math.sin(tt * 3 + i));
+                        tx = e * (float) Math.sin(tt * 4 + i) * dp(5);
+                        sc = 1 + e * 0.04f * (float) Math.sin(tt * 5 + i);
+                        break;
+                    case "embers": case "steam": // heat shimmer, rising
+                        ty = -e * dp(7) * (float) Math.abs(Math.sin(tt * 6 + i));
+                        sc = 1 + e * 0.03f * (float) Math.sin(tt * 10 + i);
+                        break;
+                    case "petals": case "leaves": // sway like leaves in the wind
+                        v.setPivotX(v.getWidth() / 2f); v.setPivotY(0);
+                        rot = e * (float) Math.sin(tt * 3 + i * 0.7) * 10;
+                        break;
+                    case "snow": // shiver with cold
+                        tx = e * (float) Math.sin(tt * 60 + i) * dp(2.5f);
+                        al = 1 - e * 0.15f;
+                        break;
+                    case "fireflies": // blink one after another
+                        al = 1 - e * 0.6f * (0.5f + 0.5f * (float) Math.sin(tt * 5 - i * 0.8));
+                        break;
+                    case "aurora": // a wave rolling across
+                        ty = e * (float) Math.sin(tt * 3 - col * 0.9 - row * 0.5) * dp(10);
+                        break;
+                    case "sparkle": // twinkle: pop one after another
+                        sc = 1 + e * 0.12f * (float) Math.pow(Math.max(0, Math.sin(tt * 6 - i * 1.3)), 4);
+                        break;
+                    case "rain": // drip in waves
+                        ty = e * dp(6) * (float) Math.abs(Math.sin(tt * 4 - row - col * 0.3));
+                        break;
+                    case "dust": // Paper and Graphite: flip like pages
+                        roty = 360 * smooth((tt - 0.3f - i * 0.1f) / 0.9f);
+                        break;
+                    default: { // Sunset and the rest: sink like the setting sun, then rise again
+                        float k = smooth((tt - 0.2f - col * 0.15f) / 1.3f) - smooth((tt - 2.4f - col * 0.15f) / 1.2f);
+                        ty = k * dp(28);
+                        al = 1 - k * 0.35f;
+                    }
+                }
+                v.setTranslationX(tx); v.setTranslationY(ty); v.setRotation(rot); v.setRotationY(roty);
+                v.setScaleX(sc); v.setScaleY(sc); v.setAlpha(al); v.setTranslationZ(tz);
+            }
+        });
+        coverAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+            void reset() {
+                for (View v : kids) {
+                    v.setTranslationX(0); v.setTranslationY(0); v.setRotation(0); v.setRotationY(0);
+                    v.setScaleX(1); v.setScaleY(1); v.setAlpha(1); v.setTranslationZ(0);
+                    v.setPivotX(v.getWidth() / 2f); v.setPivotY(v.getHeight() / 2f);
+                }
+            }
+            @Override public void onAnimationEnd(android.animation.Animator a) { reset(); }
+            @Override public void onAnimationCancel(android.animation.Animator a) { reset(); }
+        });
+        coverAnim.start();
+    }
+
+    static float smooth(float k) { k = Math.max(0, Math.min(1, k)); return k * k * (3 - 2 * k); }
+
+    /** A shuffle where every cover moves to a different place. */
+    int[] derange(int n) {
+        int[] p = new int[n];
+        for (int i = 0; i < n; i++) p[i] = i;
+        if (n < 2) return p;
+        for (int tries = 0; tries < 20; tries++) {
+            for (int i = n - 1; i > 0; i--) { int j = random.nextInt(i + 1); int tmp = p[i]; p[i] = p[j]; p[j] = tmp; }
+            boolean ok = true;
+            for (int i = 0; i < n; i++) if (p[i] == i) { ok = false; break; }
+            if (ok) return p;
+        }
+        for (int i = 0; i < n; i++) p[i] = (i + 1) % n;
+        return p;
+    }
+
     /** Shakes the whole screen for a moment, then it settles back. */
     void shakeScreen() {
         ValueAnimator va = ValueAnimator.ofFloat(1f, 0f);
@@ -3245,6 +3395,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (screen == null) return;
         // the theme's own moment (code rain glitches, cards shuffle, the sun sets on a beach…); confetti if the background isn't moving
         if (!fx() || !ThemeFx.boostAll()) confetti();
+        if (fx()) coverFx(); // the album covers join in, each theme in its own way
         String lk = look();
         if (fx() && (lk.equals("matrix") || lk.equals("neon") || lk.equals("rain") || lk.equals("retro"))) shakeScreen();
         if (npStage != null && npOpen) {

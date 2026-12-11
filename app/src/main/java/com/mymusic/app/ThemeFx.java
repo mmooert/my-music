@@ -57,7 +57,8 @@ final class ThemeFx extends View {
     float boostSpeed() {
         switch (fx) {
             case "matrix": return 5f;
-            case "cards": case "chess": case "stars": case "orbs": case "dust": return 0f;
+            case "cards": return 2f;
+            case "chess": case "stars": case "orbs": case "dust": return 0f;
             default: return 3f;
         }
     }
@@ -624,14 +625,6 @@ final class ThemeFx extends View {
             float x = px[i] * w + (float) Math.sin(t * 0.4f + pp[i] * 6) * 18 * d;
             float y = (1.2f - frac(py[i] + t * 0.025f * ps[i])) * (h + ch * 2) - ch;
             float rot = (float) Math.sin(t * 0.5f + pp[i] * 9) * 18f;
-            if (bl > 0) { // best part: the cards fly into a whirl and shuffle round each other, then drift back
-                double ang = i * Math.PI * 2 / n + bs * 3.2 + (i % 2 == 0 ? 0 : Math.sin(bs * 4) * 0.6);
-                float rr = Math.min(w, h) * (0.28f + 0.06f * (float) Math.sin(bs * 5 + i));
-                float tx = w / 2f + (float) Math.cos(ang) * rr, ty = h * 0.45f + (float) Math.sin(ang) * rr * 0.75f;
-                x += (tx - x) * bl;
-                y += (ty - y) * bl;
-                rot += (bs * 360 * (i % 2 == 0 ? 1 : -1)) * bl;
-            }
             c.save();
             c.translate(x, y);
             c.rotate(rot);
