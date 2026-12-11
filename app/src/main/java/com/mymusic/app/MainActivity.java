@@ -347,6 +347,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         super.onCreate(state);
         prefs = getPreferences(MODE_PRIVATE);
         stats = new Stats(prefs);
+        phoneName(); // first start: give this phone its name for its own backup
         try {
             ((android.media.AudioManager) getSystemService(AUDIO_SERVICE)).registerAudioDeviceCallback(new android.media.AudioDeviceCallback() {
                 @Override public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] d) { applyEq(); }
@@ -4620,7 +4621,26 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         return cur;
     }
 
-    /** The backup file in Music/My Music/Backup (made if it isn't there yet). Older backups in Music/Backup are found too. */
+    /** This phone's own name, made once on the first start (e.g. "POCO X5 5G"), so each phone keeps its own backup. */
+    String phoneName() {
+        String n = prefs.getString("phone_name", null);
+        if (n != null) return n;
+        try { n = android.provider.Settings.Global.getString(getContentResolver(), android.provider.Settings.Global.DEVICE_NAME); } catch (Exception ignored) { }
+        if (n == null || n.trim().isEmpty()) {
+            String man = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER, model = Build.MODEL == null ? "phone" : Build.MODEL;
+            n = model.toLowerCase(Locale.ROOT).startsWith(man.toLowerCase(Locale.ROOT)) ? model : (man.isEmpty() ? "" : Character.toUpperCase(man.charAt(0)) + man.substring(1) + " ") + model;
+        }
+        n = n.replaceAll("[^\\p{L}\\p{N} ._-]", "").trim();
+        if (n.isEmpty()) n = "Phone";
+        if (n.length() > 30) n = n.substring(0, 30).trim();
+        prefs.edit().putString("phone_name", n).apply();
+        return n;
+    }
+
+    String backupName() { return "MyMusic-backup - " + phoneName() + ".json"; }
+
+    /** This phone's backup in Music/My Music/Backup (made if it isn't there yet).
+     *  If this phone has none yet, the older shared backup (MyMusic-backup.json) is found for restoring; it is never deleted. */
     Uri backupFile(boolean create) throws Exception {
         Uri tree = backupTree();
         if (tree == null) return null;
@@ -4632,9 +4652,36 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
         if (dir == null) dir = ensureDirs(tree, true, APP_DIR, BACKUP_DIR);
         String dirId = android.provider.DocumentsContract.getDocumentId(dir);
-        Uri f = findChild(tree, dirId, BACKUP_FILE);
-        if (f == null && create) f = android.provider.DocumentsContract.createDocument(getContentResolver(), dir, "application/json", BACKUP_FILE);
+        Uri f = findChild(tree, dirId, backupName());
+        if (f == null && create) f = android.provider.DocumentsContract.createDocument(getContentResolver(), dir, "application/json", backupName());
+        if (f == null && !create) f = findChild(tree, dirId, BACKUP_FILE); // the older backup, from before phones had names
         return f;
+    }
+
+    /** Every backup in the Backup folders: {uri, who, date}. */
+    List<Object[]> allBackups() {
+        List<Object[]> out = new ArrayList<>();
+        Uri tree = backupTree();
+        if (tree == null) return out;
+        for (String[] path : new String[][]{{APP_DIR, BACKUP_DIR}, {BACKUP_DIR}}) {
+            try {
+                Uri dir = ensureDirs(tree, false, path);
+                if (dir == null) continue;
+                Uri kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, android.provider.DocumentsContract.getDocumentId(dir));
+                try (Cursor c = getContentResolver().query(kids, new String[]{android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME, android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
+                    while (c != null && c.moveToNext()) {
+                        String name = c.getString(1);
+                        if (name == null || !name.startsWith("MyMusic-backup") || !name.endsWith(".json")) continue;
+                        String who = name.equals(BACKUP_FILE) ? "Older backup (before phones had names)"
+                                : name.substring("MyMusic-backup - ".length(), name.length() - 5);
+                        if (who.equals(phoneName())) who = "This phone (" + who + ")";
+                        out.add(new Object[]{android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)), who, c.getLong(2)});
+                    }
+                }
+            } catch (Exception ignored) { }
+        }
+        return out;
     }
 
     void backupNow(boolean quiet) {
@@ -4672,7 +4719,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             Uri f = null;
             try { f = backupFile(false); } catch (Exception ignored) { }
             final Uri ff = f;
+            final List<Object[]> list = allBackups();
             handler.post(() -> {
+                if (list.size() > 1) { chooseBackup(list); return; } // backups from more than one phone: pick which
                 if (ff == null) { openBackupPicker(); return; }
                 long last = prefs.getLong("backup_last", 0);
                 dialog().setTitle("Restore your backup?")
@@ -4684,6 +4733,30 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                         .setNegativeButton("Cancel", null).show();
             });
         });
+    }
+
+    void chooseBackup(List<Object[]> list) {
+        final AlertDialog[] dlg = new AlertDialog[1];
+        LinearLayout box = cardBox();
+        box.addView(label("Which backup?", t.ink, 20, true));
+        box.addView(label("Each phone keeps its own backup. Pick the one to put back. What you have now gets replaced.", t.mute, 13, false));
+        Collections.sort(list, (x, y) -> Long.compare((long) y[2], (long) x[2]));
+        for (Object[] b : list) {
+            long when = (long) b[2];
+            Button btn = pill(b[1] + (when > 0 ? "\n" + android.text.format.DateFormat.getMediumDateFormat(this).format(new java.util.Date(when)) : ""), false);
+            btn.setTextSize(13);
+            btn.setBackground(round(withAlpha(t.ink, 18), 16));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(56));
+            lp.setMargins(0, dp(8), 0, 0);
+            box.addView(btn, lp);
+            btn.setOnClickListener(v -> { dlg[0].dismiss(); readBackup((Uri) b[0]); });
+        }
+        Button other = pill("Other file…", false);
+        LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(-1, dp(44));
+        ol.setMargins(0, dp(12), 0, 0);
+        box.addView(other, ol);
+        other.setOnClickListener(v -> { dlg[0].dismiss(); openBackupPicker(); });
+        dlg[0] = showCard(box);
     }
 
     void openBackupPicker() {
@@ -4722,6 +4795,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     else if (o.has("set")) { Set<String> set = new HashSet<>(); JSONArray a = o.getJSONArray("set"); for (int i = 0; i < a.length(); i++) set.add(a.getString(i)); ed.putStringSet(k, set); }
                 }
                 if (keepTree != null) ed.putString("backup_tree", keepTree); else ed.remove("backup_tree");
+                ed.putString("phone_name", phoneName()); // this phone keeps its own name (and its own backup file)
+                ed.putInt("seen_vc", prefs.getInt("seen_vc", 0));
                 if (keepRoot != null) ed.putString("song_root", keepRoot);
                 ed.putLong("backup_last", keepLast);
                 ed.putBoolean("backup_asked", true);
