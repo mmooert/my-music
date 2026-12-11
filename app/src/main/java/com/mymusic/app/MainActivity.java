@@ -1647,7 +1647,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         android.content.res.ColorStateList stint = android.content.res.ColorStateList.valueOf(t.acc);
         String[][] toggles = {{"smart_shuffle", "Smart shuffle", "Shuffle picks songs that flow into each other (similar style, not the same artist again and again)"},
                 {"smooth_fade", "Smooth transitions", "Songs fade into each other instead of stopping and starting"},
-                {"best_part", "Best part animation", "When a song reaches its best part, your theme has its own moment: in Wild cards the album covers shuffle, Matrix glitches and shakes, the sun sets on a beach and the covers sink with it… (the app listens for where the song builds up and is at its strongest)"}};
+                {"best_part", "Best part animation", "When a song reaches its best part, the album covers move in your theme's own way: in Wild cards they shuffle, in Matrix they glitch, in Sunset they sink like the sun… (the app listens for where the song builds up and is at its strongest)"}};
         for (String[] tg : toggles) {
             android.widget.Switch sw = new android.widget.Switch(this);
             sw.setText(tg[1]);
@@ -3397,11 +3397,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     /** The celebration: the theme's own moment and a pulse (no sign). */
     void bestPartFx() {
         if (screen == null) return;
-        // the theme's own moment (code rain glitches, cards shuffle, the sun sets on a beach…); confetti if the background isn't moving
-        if (!fx() || !ThemeFx.boostAll()) confetti();
-        if (fx()) coverFx(); // the album covers join in, each theme in its own way
-        String lk = look();
-        if (fx() && (lk.equals("matrix") || lk.equals("neon") || lk.equals("rain") || lk.equals("retro"))) shakeScreen();
+        if (fx()) coverFx(); // the album covers move, each theme in its own way (the background stays as it is)
         if (npStage != null && npOpen) {
             npStage.animate().scaleX(1.08f).scaleY(1.08f).setDuration(220).withEndAction(() -> npStage.animate().scaleX(1f).scaleY(1f).setDuration(400).start()).start();
         }
