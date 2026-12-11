@@ -98,11 +98,14 @@ public class ConvertService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        CrashLog.install(this);
         foreground(note("Converting songs", "Getting ready…", -1, true));
         loadLine(this);
-        if (!running) {
-            running = true;
-            new Thread(this::work, "convert").start();
+        synchronized (MainActivity.convLine) {
+            if (!running) {
+                running = true;
+                new Thread(this::work, "convert").start();
+            }
         }
         return START_STICKY;
     }
@@ -119,10 +122,30 @@ public class ConvertService extends Service {
         while (true) {
             String[] item;
             synchronized (MainActivity.convLine) {
-                if (MainActivity.convLine.isEmpty()) break;
+                if (MainActivity.convLine.isEmpty()) { running = false; break; } // decided together with adding, so no song gets stuck
                 item = MainActivity.convLine.remove(0);
                 MainActivity.convItem = item;
             }
+            try { convertOne(item, nm); } catch (Throwable e) { // never let one song bring the app down
+                MainActivity.converter = null;
+                MainActivity.convItem = null;
+                Converter.Result bad = new Converter.Result();
+                bad.error = "Couldn't convert that one";
+                MainActivity.convResult = bad;
+                failed++;
+                saveLine(this);
+                ui();
+                continue;
+            }
+            if (lastOk) saved++; else failed++;
+        }
+        finish(saved, failed, nm);
+    }
+
+    boolean lastOk = false;
+
+    void convertOne(String[] item, NotificationManager nm) {
+        {
             final Converter cv = new Converter();
             MainActivity.converter = cv;
             MainActivity.convLink = item[1];
@@ -153,13 +176,17 @@ public class ConvertService extends Service {
             MainActivity.converter = null;
             MainActivity.convItem = null;
             MainActivity.convResult = r;
-            if (r.error == null) { saved++; MainActivity.convDone++; } else failed++;
+            lastOk = r.error == null;
+            if (lastOk) MainActivity.convDone++;
             saveLine(this);
             main.post(() -> { MainActivity a = MainActivity.live; if (a != null) a.converted(r); });
         }
-        running = false;
+    }
+
+    void finish(int saved, int failed, NotificationManager nm) {
         final int s = saved, f = failed;
         main.post(() -> {
+            if (running) return; // a new song was added meanwhile: keep going
             stopForeground(true);
             if (MainActivity.live == null && (s > 0 || f > 0)) // app closed: tell them in a notification
                 nm.notify(DONE_NOTE, note(s > 0 ? "Done: " + s + (s == 1 ? " song saved" : " songs saved") : "Couldn't convert",

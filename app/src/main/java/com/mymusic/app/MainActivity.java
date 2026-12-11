@@ -345,6 +345,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        CrashLog.install(this);
         prefs = getPreferences(MODE_PRIVATE);
         stats = new Stats(prefs);
         phoneName(); // first start: give this phone its name for its own backup
@@ -363,10 +364,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         setupSession();
         buildUi();
         showWhatsNew();
+        showLastCrash();
         live = this;
         if (!ConvertService.running && ConvertService.hasSaved(this)) { // songs were still waiting when the app closed
             ConvertService.loadLine(this);
-            if (!convLine.isEmpty()) { ConvertService.start(this); toast("Carrying on with " + convLine.size() + " songs to convert"); }
+            int waitingNow;
+            synchronized (convLine) { waitingNow = convLine.size(); }
+            if (waitingNow > 0) { ConvertService.start(this); toast("Carrying on with " + waitingNow + " songs to convert"); }
         }
         if (hasPermission()) loadSongs();
         else askPermission();
@@ -4178,7 +4182,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         card.addView(ct, new LinearLayout.LayoutParams(0, -2, 1f));
         Button stop = pill(ic(R.drawable.ic_close), false);
         stop.setContentDescription("Stop this one");
-        stop.setOnClickListener(v -> { if (converter != null) converter.cancelled = true; });
+        stop.setOnClickListener(v -> { Converter cv = converter; if (cv != null) cv.cancelled = true; });
         card.addView(stop);
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
         cardLp.setMargins(0, dp(12), 0, 0);
@@ -4207,17 +4211,19 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             card.setVisibility(busy || r != null ? View.VISIBLE : View.GONE);
             stop.setVisibility(busy ? View.VISIBLE : View.GONE);
             go.setText(busy ? "Add to line" : r != null && r.error == null ? "Convert another" : "Convert");
+            final List<String[]> line;
+            synchronized (convLine) { line = new ArrayList<>(convLine); } // a copy: the converter takes songs off the line at the same time
             StringBuilder sig = new StringBuilder();
-            for (String[] it : convLine) sig.append(it[0]).append('|');
+            for (String[] it : line) sig.append(it[0]).append('|');
             boolean lineChanged = !sig.toString().equals(lineSig[0]);
             lineSig[0] = sig.toString();
             if (lineChanged) waitBox.removeAllViews();
-            if (lineChanged && !convLine.isEmpty()) {
-                TextView wh = label("Waiting in line (" + convLine.size() + ")", t.ink, 14, true);
+            if (lineChanged && !line.isEmpty()) {
+                TextView wh = label("Waiting in line (" + line.size() + ")", t.ink, 14, true);
                 wh.setPadding(0, dp(10), 0, dp(2));
                 waitBox.addView(wh);
-                for (int i = 0; i < convLine.size(); i++) {
-                    final String[] item = convLine.get(i);
+                for (int i = 0; i < line.size(); i++) {
+                    final String[] item = line.get(i);
                     LinearLayout wr = new LinearLayout(this);
                     wr.setGravity(Gravity.CENTER_VERTICAL);
                     TextView num = label((i + 1) + ".", t.mute, 13, false);
@@ -4436,7 +4442,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             busy = converter != null || ConvertService.running;
             convLine.add(new String[]{url, name == null ? url : name, String.valueOf(kbps), lookup ? "1" : "0"});
         }
-        if (busy) toast("Added to the line (" + convLine.size() + " waiting)");
+        int waitingNow;
+        synchronized (convLine) { waitingNow = convLine.size(); }
+        if (busy) toast("Added to the line (" + waitingNow + " waiting)");
         else { convLink = name == null ? url : name; convResult = null; convStatus = "Starting…"; convPercent = 0; }
         ConvertService.known = new HashMap<>(knownStyles());
         ConvertService.start(this);
@@ -4445,6 +4453,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     /** Called by ConvertService each time a song is finished. */
     void converted(Converter.Result r) {
+        try { convertedNow(r); } catch (Exception e) { toast("Saved, but couldn't refresh the list"); }
+    }
+
+    void convertedNow(Converter.Result r) {
         if (convertUi != null) convertUi.run();
         if (r.error == null) {
             if (convLine.isEmpty() && converter == null) {
@@ -4469,6 +4481,24 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
             return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
         } catch (Exception e) { return 0; }
+    }
+
+    /** After the app closed unexpectedly: say so, and let you copy the details to send. */
+    void showLastCrash() {
+        final String crash = CrashLog.take(this);
+        if (crash == null) return;
+        handler.postDelayed(() -> {
+            try {
+                dialog().setTitle("Sorry, My Music closed unexpectedly")
+                        .setMessage("Something went wrong last time. Your songs and settings are safe.\n\nTap Copy details and paste it in the chat, so it can be fixed.")
+                        .setPositiveButton("Copy details", (d, w) -> {
+                            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("My Music crash", crash));
+                            toast("Copied. Paste it in the chat");
+                        })
+                        .setNegativeButton("Close", null).show();
+            } catch (Exception ignored) { }
+        }, 1400);
     }
 
     /** "- thing" lines → "• thing" lines. */
