@@ -16,10 +16,12 @@ public final class Mp3Encoder implements AutoCloseable {
     private final int channels;
     private final OutputStream out;
     private byte[] buf = new byte[64 * 1024];
+    private int coverRoom;
 
     public Mp3Encoder(int sampleRate, int channels, int kbps, String title, String artist, String album, String genre, byte[] cover, OutputStream out) throws IOException {
         this.channels = Math.min(Math.max(channels, 1), 2);
         this.out = out;
+        coverRoom = (cover == null ? 0 : cover.length) + 32 * 1024; // the tag with the cover comes out with the first sound
         handle = nativeInit(sampleRate, this.channels, kbps, title, artist, album, genre, cover);
         if (handle == 0) throw new IOException("MP3 encoder could not start");
     }
@@ -28,11 +30,12 @@ public final class Mp3Encoder implements AutoCloseable {
     public void encode(short[] pcm, int count) throws IOException {
         int perChannel = count / channels;
         if (perChannel <= 0) return;
-        int need = (int) (1.25 * perChannel + 7200) + 128 * 1024; // room for the tag + cover on the first call
+        int need = (int) (1.25 * perChannel + 7200) + coverRoom; // room for the tag + cover on the first call
         if (buf.length < need) buf = new byte[need];
         int n = nativeEncode(handle, pcm, perChannel, channels, buf);
         if (n < 0) throw new IOException("MP3 encoding failed (" + n + ")");
         if (n > 0) out.write(buf, 0, n);
+        coverRoom = 16 * 1024; // the cover is out now
     }
 
     public void finish() throws IOException {

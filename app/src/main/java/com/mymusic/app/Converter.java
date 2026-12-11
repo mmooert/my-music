@@ -192,10 +192,8 @@ final class Converter {
                     int side = Math.min(b.getWidth(), b.getHeight());
                     Bitmap sq = Bitmap.createBitmap(b, (b.getWidth() - side) / 2, (b.getHeight() - side) / 2, side, side);
                     if (side > 600) sq = Bitmap.createScaledBitmap(sq, 600, 600, true);
-                    ByteArrayOutputStream bo = new ByteArrayOutputStream();
-                    sq.compress(Bitmap.CompressFormat.JPEG, 88, bo);
-                    coverJpg = bo.toByteArray();
                     r.cover = sq;
+                    coverJpg = smallJpeg(sq, 90 * 1024); // the MP3 encoder has room for 128 KB at most
                 }
             }
 
@@ -280,6 +278,20 @@ final class Converter {
     }
 
     /** Opens the downloaded sound (m4a/webm/opus/mp3), decodes it and encodes it as MP3. */
+    /** The cover as a JPEG no bigger than max bytes: lower quality first, then smaller. Null if it can't get that small. */
+    static byte[] smallJpeg(Bitmap b, int max) {
+        Bitmap cur = b;
+        for (int size : new int[]{600, 500, 400, 300}) {
+            if (cur.getWidth() > size) cur = Bitmap.createScaledBitmap(b, size, size, true);
+            for (int q = 88; q >= 50; q -= 12) {
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                cur.compress(Bitmap.CompressFormat.JPEG, q, bo);
+                if (bo.size() <= max) return bo.toByteArray();
+            }
+        }
+        return null;
+    }
+
     void decodeToMp3(File in, OutputStream out, int kbps, String title, String artist, String genre, byte[] cover,
                      long durUs, Listener l) throws IOException {
         MediaExtractor ex = new MediaExtractor();

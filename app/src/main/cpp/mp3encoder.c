@@ -34,7 +34,9 @@ JNIEXPORT jlong JNICALL FN(nativeInit)(JNIEnv *env, jclass cls, jint sampleRate,
     if (al) id3tag_set_album(gf, al);
     if (g) id3tag_set_genre(gf, g);
     free(t); free(a); free(al); free(g);
-    if (cover != NULL) {
+    // LAME only has room for a 128 KB picture and doesn't check: a bigger one overwrites memory and crashes the app.
+    // So a picture that's too big is simply left out (the Java side already makes it small).
+    if (cover != NULL && (*env)->GetArrayLength(env, cover) <= LAME_MAXALBUMART - 16 * 1024) {
         jsize n = (*env)->GetArrayLength(env, cover);
         jbyte *b = (*env)->GetByteArrayElements(env, cover, NULL);
         id3tag_set_albumart(gf, (const char *) b, (size_t) n);
