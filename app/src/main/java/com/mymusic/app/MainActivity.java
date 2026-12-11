@@ -101,42 +101,14 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     static final Theme[] THEMES = {
-            new Theme("Sunset", "#1B1024", "#2A1A36", "#FBEEF3", "#BFA3C4", "#FF4F6D", "#FF8A5C", false),
-            new Theme("Midnight green", "#0F1412", "#1C2420", "#EEF6F1", "#93A89C", "#2ED47A", "#9BE15D", false),
-            new Theme("Ocean", "#0B1A2C", "#142A44", "#EAF4FF", "#8EA9C6", "#2F9BFF", "#3FE0D0", false),
-            new Theme("Purple haze", "#140F26", "#221A3D", "#F1ECFF", "#A89CC9", "#9B6BFF", "#E46BFF", false),
-            new Theme("Gold", "#151311", "#25211C", "#FFF6E6", "#B8A88E", "#F5B700", "#FF7A00", false),
-            new Theme("Candy (light)", "#FFF4F7", "#FFFFFF", "#2A1230", "#8A6C8C", "#FF4F8B", "#FF9A5C", true),
-            new Theme("Mint (light)", "#F1FBF6", "#FFFFFF", "#10261C", "#5F7D6E", "#0FA968", "#33C4C4", true),
-            new Theme("Paper (light)", "#F6F4EF", "#FFFFFF", "#1C1B19", "#77736B", "#1C1B19", "#5A5650", true),
-            new Theme("Neon night", "#0A0A12", "#16162A", "#F0F0FF", "#8E8EB5", "#FF2BD6", "#00E5FF", false),
-            new Theme("Galaxy", "#0B0820", "#1A1440", "#EEEAFF", "#9D96D0", "#7C4DFF", "#00C2FF", false),
-            new Theme("Forest", "#0E1A12", "#183024", "#ECF5EC", "#8FAE94", "#43A047", "#C0DD6B", false),
-            new Theme("Lava", "#170A06", "#2A140C", "#FFF0E8", "#C29A8A", "#FF3D00", "#FFB300", false),
-            new Theme("Cherry", "#1E0A10", "#34121C", "#FFEAF0", "#CC9AAA", "#E91E63", "#FF80AB", false),
-            new Theme("Coffee", "#1A140F", "#2B221A", "#F7EFE6", "#B5A493", "#B9733F", "#E3B98C", false),
-            new Theme("Steel", "#101418", "#1C232A", "#E8EEF2", "#8C9AA5", "#546E7A", "#90A4AE", false),
-            new Theme("Retro arcade", "#120B1E", "#22163A", "#FFF6D6", "#B8A6D9", "#FF4081", "#FFC400", false),
-            new Theme("Arctic (light)", "#EEF6FB", "#FFFFFF", "#0E2433", "#5D7A8C", "#0277BD", "#26C6DA", true),
-            new Theme("Lavender (light)", "#F6F2FD", "#FFFFFF", "#23173A", "#7A6E91", "#7E57C2", "#EC407A", true),
-            new Theme("Peach (light)", "#FFF5EE", "#FFFFFF", "#3A1F12", "#8F6D5C", "#F4511E", "#FFB300", true),
-            new Theme("Bubblegum (light)", "#FFF0FA", "#FFFFFF", "#3A1030", "#93708A", "#E83FA6", "#8F7CFF", true),
-            new Theme("Synthwave", "#14061F", "#24103A", "#FFEAFE", "#B693C9", "#FF2E97", "#FFB02E", false),
-            new Theme("Matrix", "#040A05", "#0C1A0E", "#D9FFE0", "#6FA77A", "#00FF66", "#7CFF00", false),
-            new Theme("Blood moon", "#120404", "#260A0A", "#FFE8E8", "#B88787", "#D50000", "#FF6E40", false),
-            new Theme("Deep sea", "#020F17", "#08202E", "#E2F6FF", "#7FA7B8", "#00B8D4", "#1DE9B6", false),
-            new Theme("Aurora", "#06121A", "#0E2230", "#E8FFF8", "#86AFA6", "#00E5A0", "#B388FF", false),
-            new Theme("Royal", "#0D0B1F", "#1B1838", "#F3EEFF", "#A39CC8", "#FFD54F", "#7C4DFF", false),
-            new Theme("Graphite", "#121212", "#1E1E1E", "#F2F2F2", "#9E9E9E", "#E0E0E0", "#9E9E9E", false),
-            new Theme("Pumpkin", "#170D04", "#2B1808", "#FFF1E0", "#C2A07D", "#FF7A00", "#8BC34A", false),
-            new Theme("Sakura (light)", "#FFF5F8", "#FFFFFF", "#3A1424", "#9A7384", "#F06292", "#BA68C8", true),
-            new Theme("Lemonade (light)", "#FFFDE8", "#FFFFFF", "#2E2A10", "#8A8460", "#F9A825", "#43A047", true),
-            new Theme("Sky (light)", "#EEF5FF", "#FFFFFF", "#0F1E3A", "#6A7C99", "#2979FF", "#00BFA5", true),
-            new Theme("White", "#FFFFFF", "#F2F2F2", "#111111", "#6B6B6B", "#1F1F1F", "#4A4A4A", true),
             new Theme("Dark", "#000000", "#141414", "#FFFFFF", "#9A9A9A", "#3A3A3A", "#5C5C5C", false),
+            new Theme("White", "#FFFFFF", "#F2F2F2", "#111111", "#6B6B6B", "#1F1F1F", "#4A4A4A", true),
+            new Theme("Matrix", "#040A05", "#0C1A0E", "#D9FFE0", "#6FA77A", "#00FF66", "#7CFF00", false),
             new Theme("Wild cards", "#16193A", "#242958", "#FFFFFF", "#A9B3D9", "#FE5F55", "#2E9BFF", false),
-            new Theme("Chess", "#141210", "#26211C", "#F5EFE6", "#B5A898", "#C9A36B", "#7FA650", false),
     };
+
+    /** The themes before 4.0, in their old order (to move a saved theme over). */
+    static final String[] OLD_THEMES = {"Sunset", "Midnight green", "Ocean", "Purple haze", "Gold", "Candy (light)", "Mint (light)", "Paper (light)", "Neon night", "Galaxy", "Forest", "Lava", "Cherry", "Coffee", "Steel", "Retro arcade", "Arctic (light)", "Lavender (light)", "Peach (light)", "Bubblegum (light)", "Synthwave", "Matrix", "Blood moon", "Deep sea", "Aurora", "Royal", "Graphite", "Pumpkin", "Sakura (light)", "Lemonade (light)", "Sky (light)", "White", "Dark", "Wild cards", "Chess"};
 
     /** Which moving background goes with each theme. */
     static String effectFor(String theme) {
@@ -172,23 +144,6 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         return pixelFont;
     }
 
-
-    /** Which look goes with each style folder (the same styles the auto-organizer uses). */
-    static final Map<String, Integer> GENRE_THEMES = new HashMap<>();
-    static {
-        GENRE_THEMES.put("Anime, Games & Soundtracks", 15); // Retro arcade
-        GENRE_THEMES.put("Dreamy & Shoegaze", 3);           // Purple haze
-        GENRE_THEMES.put("Espanol", 4);                     // Gold
-        GENRE_THEMES.put("Goth & Darkwave", 12);            // Cherry
-        GENRE_THEMES.put("Indie & Alternative", 10);        // Forest
-        GENRE_THEMES.put("International & Classics", 13);   // Coffee
-        GENRE_THEMES.put("Metal", 14);                      // Steel
-        GENRE_THEMES.put("Pop & Dance", 8);                 // Neon night
-        GENRE_THEMES.put("Rap & Hip-Hop", 1);               // Midnight green
-        GENRE_THEMES.put("Rock", 11);                       // Lava
-        GENRE_THEMES.put("Slowed, Hardstyle & Edits", 9);   // Galaxy
-        GENRE_THEMES.put("Soul, Funk & Chill", 0);          // Sunset
-    }
 
     Theme t = THEMES[0];
     float textScale = 1f;
@@ -347,6 +302,18 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         super.onCreate(state);
         CrashLog.install(this);
         prefs = getPreferences(MODE_PRIVATE);
+        if (!prefs.getBoolean("themes_v4", false)) { // only 4 themes now: keep yours if it's one of them, otherwise Dark
+            int old = prefs.getInt("theme", 0);
+            String was = old >= 0 && old < OLD_THEMES.length ? OLD_THEMES[old] : "Dark";
+            int now = 0;
+            for (int i = 0; i < THEMES.length; i++) if (THEMES[i].name.equals(was)) now = i;
+            String wt = prefs.getString("widget_theme", "");
+            boolean wtOk = wt.isEmpty();
+            for (Theme th : THEMES) if (th.name.equals(wt)) wtOk = true;
+            SharedPreferences.Editor ed = prefs.edit().putInt("theme", now).putBoolean("genre_theme", false).putBoolean("themes_v4", true);
+            if (!wtOk) ed.putString("widget_theme", "");
+            ed.apply();
+        }
         stats = new Stats(prefs);
         phoneName(); // first start: give this phone its name for its own backup
         try {
@@ -428,7 +395,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             case "recent": setMode(RECENT); break;
             case "player": if (cur() != null && !npOpen) openNowPlaying(true); break;
             case "pet": showPetCare(); break;
-            case "chess": setMode(GAMES); openGame("chess"); break;
+            case "chess": beforeGame = SONGS; setMode(SONGS); openGame("chess"); break;
             default: break;
         }
     }
@@ -691,7 +658,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (pendingAction != null) { String pa = pendingAction; pendingAction = null; runAction(pa); }
         if (pendingShare != null) { String ps = pendingShare; pendingShare = null; showConvert(ps, true); }
         autoBackup();
-        if (!petGreeted && new PetCare(this).giftWaiting()) { petGreeted = true; handler.postDelayed(() -> showPetGift(null), 1800); }
+        // the pet's daily gift waits until you open My pet (nothing game-related loads at start)
         scanExtraFolders();
         handler.postDelayed(this::checkNewSongs, 1200);
     }
@@ -1332,14 +1299,11 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         return a == 0 ? b : new Theme(b, a, shiftHue(a, 32f));
     }
 
-    boolean genreThemes() { return prefs.getBoolean("genre_theme", true); }
+    boolean genreThemes() { return false; } // genre looks were removed with their themes
 
     /** The look for right now: the playing song's genre look, or your chosen one. */
     Theme songTheme() {
-        Song s = cur();
-        if (!genreThemes() || s == null) return makeTheme();
-        Integer i = GENRE_THEMES.get(styleOf(s));
-        return i == null ? makeTheme() : THEMES[i];
+        return makeTheme();
     }
 
     /** Switches the colours when a song of another genre starts. */
@@ -2261,7 +2225,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         nowTitle.setText(s == null ? "Nothing playing" : s.title);
         String style = s != null && genreThemes() ? styleOf(s) : null;
         nowArtist.setText(s == null ? "Tap a song to start"
-                : s.artist + (style != null && GENRE_THEMES.containsKey(style) ? "  ·  " + style : ""));
+                : s.artist + (style != null && !style.equals("Not sure") ? "  ·  " + style : ""));
         boolean playing = isPlaying();
         playBtn.setText(ic(playing ? R.drawable.ic_pause : R.drawable.ic_play));
         record.setSpinning(playing);
@@ -2355,7 +2319,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     @Override
     public void onBackPressed() {
         if (npOpen) { closeNowPlaying(); return; }
-        if (mode == GAME) { setMode(GAMES); return; }
+        if (mode == GAME) { setMode(beforeGame); return; }
         if (mode == ALBUM) { setMode(ALBUMS); return; }
         if (mode == RECENT) { setMode(SONGS); return; }
         moveTaskToBack(true);
@@ -2957,7 +2921,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         boolean playing = isPlaying();
         npTitle.setText(s.title);
         String style = genreThemes() ? styleOf(s) : null;
-        npArtist.setText(s.artist + (style != null && GENRE_THEMES.containsKey(style) ? "  ·  " + style : ""));
+        npArtist.setText(s.artist + (style != null && !style.equals("Not sure") ? "  ·  " + style : ""));
         boolean f = favs.contains(s.id);
         npHeart.setText(ic(f ? R.drawable.n_heart_on : R.drawable.n_heart));
         npHeart.setTextColor(f ? t.acc : t.ink);
@@ -6705,7 +6669,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (cur < 0 || cur > 3) return;
         int next = cur + dir;
         if (next < 0) return;
-        if (next == 4) { showConvert(null, false); return; }
+        if (next == GAMES || next == 4) { if (dir > 0) showConvert(null, false); return; }
         setMode(next);
     }
 
@@ -7608,12 +7572,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         // Wrapped button at the top left
-        Button albumsBtn = pill(TextUtils.concat(icon(R.drawable.ic_auto, 1f), " Wrapped"), true);
-        albumsBtn.setContentDescription("Your Wrapped");
+        Button albumsBtn = pill(TextUtils.concat(icon(R.drawable.ic_games, 1f), " Games"), true);
+        albumsBtn.setContentDescription("Games");
         albumsBtn.setTextSize(13);
         albumsBtn.setPadding(dp(12), 0, dp(14), 0);
         albumsBtn.setMinWidth(0); albumsBtn.setMinimumWidth(0);
-        albumsBtn.setOnClickListener(v -> new Wrapped(this).show());
+        albumsBtn.setOnClickListener(v -> showGamesSheet());
         top.addView(albumsBtn, new LinearLayout.LayoutParams(-2, dp(40)));
         top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         Button layoutBtn = pill(ic(grid ? R.drawable.ic_list : R.drawable.ic_grid), false);
@@ -7809,6 +7773,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             tab.addView(label(ic(tabIcons[i]), t.mute, 20, false));
             tab.addView(label(tabs[i], t.mute, 11, false));
             for (int k = 0; k < 2; k++) ((TextView) tab.getChildAt(k)).setGravity(Gravity.CENTER);
+            if (m == GAMES) continue; // games are behind the Games button at the top now
             if (m == 4) tab.setOnClickListener(v -> { pop(tab.getChildAt(0)); showConvert(null, false); });
             else tab.setOnClickListener(v -> { if (m != mode) pop(tab.getChildAt(0)); setMode(m); });
             bounce(tab);
@@ -7819,7 +7784,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     void updateNav() {
         if (nav == null) return;
-        int active = mode == ALBUM ? ALBUMS : mode == GAME ? GAMES : mode == RECENT ? SONGS : mode;
+        int active = mode == ALBUM ? ALBUMS : (mode == GAME || mode == GAMES) ? -1 : mode == RECENT ? SONGS : mode; // no Games tab any more
         for (int i = 0; i < nav.getChildCount(); i++) {
             LinearLayout tab = (LinearLayout) nav.getChildAt(i);
             int col = i == active ? t.acc : t.mute;
@@ -8056,39 +8021,16 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout.LayoutParams cpl = new LinearLayout.LayoutParams(-1, dp(44));
         cpl.setMargins(0, 0, 0, dp(10));
         box.addView(custom, cpl);
-        final boolean genreOn = genreThemes();
-        LinearLayout gRow = new LinearLayout(this);
-        gRow.setGravity(Gravity.CENTER_VERTICAL);
-        gRow.setPadding(dp(10), dp(10), dp(10), dp(10));
-        gRow.setBackground(round(genreOn ? withAlpha(t.acc, 40) : withAlpha(t.ink, 12), 16));
-        TextView gIcon = label(ic(R.drawable.ic_music), t.ink, 22, false);
-        gIcon.setGravity(Gravity.CENTER);
-        gRow.addView(gIcon, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        LinearLayout gTexts = new LinearLayout(this);
-        gTexts.setOrientation(LinearLayout.VERTICAL);
-        gTexts.setPadding(dp(14), 0, 0, 0);
-        gTexts.addView(label("Match the song's genre", t.ink, 16, genreOn));
-        gTexts.addView(label("Colours change with each song: Metal, Rock, Pop…", t.mute, 12, false));
-        gRow.addView(gTexts, new LinearLayout.LayoutParams(0, -2, 1f));
-        gRow.addView(label(genreOn ? ic(R.drawable.ic_check) : "", t.acc, 18, true));
-        gRow.setOnClickListener(v -> {
-            prefs.edit().putBoolean("genre_theme", !genreOn).apply();
-            t = songTheme();
-            if (dlg[0] != null) dlg[0].dismiss();
-            buildUi();
-        });
-        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, -2);
-        gl.setMargins(0, 0, 0, dp(10));
-        box.addView(gRow, gl);
+        final boolean genreOn = false;
         android.widget.CheckBox moving = new android.widget.CheckBox(this);
-        moving.setText("Moving backgrounds (Matrix rain, retro games, stars…)");
+        moving.setText("Moving backgrounds (Matrix rain, floating cards)");
         moving.setTextColor(t.ink);
         moving.setButtonTintList(android.content.res.ColorStateList.valueOf(t.acc));
         moving.setChecked(prefs.getBoolean("theme_fx", true));
         moving.setOnCheckedChangeListener((cb, on) -> { prefs.edit().putBoolean("theme_fx", on).apply(); buildUi(); });
         box.addView(moving);
         android.widget.CheckBox pixelBox = new android.widget.CheckBox(this);
-        pixelBox.setText("Pixel letters in Retro arcade");
+        pixelBox.setText("Pixel letters in Wild cards");
         pixelBox.setTextColor(t.ink);
         pixelBox.setButtonTintList(android.content.res.ColorStateList.valueOf(t.acc));
         pixelBox.setChecked(prefs.getBoolean("pixel_font", true));
@@ -8357,6 +8299,51 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     // ---------- games ----------
+    /** Where you were before opening a game, to go back there. */
+    int beforeGame = SONGS;
+
+    /** The games, in a small menu. Nothing loads until you tap one. */
+    void showGamesSheet() {
+        final AlertDialog[] dlg = new AlertDialog[1];
+        LinearLayout box = cardBox();
+        box.addView(label("Games", t.ink, 20, true));
+        String[][] games = {
+                {"wrapped", "Your Wrapped", "DJ Byte counts down your top songs and guesses your age"},
+                {"guess", "Guess the Song", "Hear a clip of one of your songs and pick the title"},
+                {"chess", "Chess", "Play a friend, the computer, or the tournament"},
+                {"pet", "My pet", "Feed it and play with it every day"},
+        };
+        int[] icons = {R.drawable.ic_auto, R.drawable.ic_music, R.drawable.ic_chess, R.drawable.n_heart_on};
+        for (int i = 0; i < games.length; i++) {
+            final String key = games[i][0];
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(10), dp(10), dp(10));
+            row.setBackground(round(withAlpha(t.ink, 14), 16));
+            TextView ic = label(ic(icons[i]), Color.WHITE, 22, true);
+            ic.setGravity(Gravity.CENTER);
+            ic.setBackground(grad(t.acc2, t.acc, 14));
+            row.addView(ic, new LinearLayout.LayoutParams(dp(46), dp(46)));
+            LinearLayout tx = new LinearLayout(this);
+            tx.setOrientation(LinearLayout.VERTICAL);
+            tx.setPadding(dp(12), 0, 0, 0);
+            tx.addView(label(games[i][1], t.ink, 16, true));
+            tx.addView(label(games[i][2], t.mute, 12, false));
+            row.addView(tx, new LinearLayout.LayoutParams(0, -2, 1f));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.setMargins(0, dp(10), 0, 0);
+            box.addView(row, lp);
+            bounce(row);
+            row.setOnClickListener(v -> {
+                dlg[0].dismiss();
+                if (key.equals("wrapped")) new Wrapped(this).show();
+                else if (key.equals("pet")) showPetCare();
+                else { if (mode != GAME) beforeGame = mode == ALBUM ? ALBUMS : mode; openGame(key); }
+            });
+        }
+        dlg[0] = showCard(box);
+    }
+
     View buildGamesMenu() {
         ScrollView sv = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
@@ -8370,7 +8357,6 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         String[][] games = {
                 {"wrapped", "Your Wrapped", "DJ Byte counts down your top songs, compliments your taste and guesses your age.", "wrapped"},
                 {"music", "Guess the Song", "Hear a short clip of one of your songs and pick the right title.", "guess"},
-                {"grid", "Memory Match", "Flip the cards and find all the pairs in as few moves as you can.", "memory"},
                 {"chess", "Chess", "Play a friend on another phone, over the internet, or on this phone.", "chess"},
                 {"pet", "My pet", "Feed your pet and play with it every day to keep your streak.", "pet"},
         };
@@ -8425,9 +8411,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.setPadding(dp(16), dp(4), dp(16), dp(12));
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = label("‹ Games", t.ink, 16, true);
+        TextView back = label("‹ Back", t.ink, 16, true);
         back.setPadding(0, dp(8), dp(12), dp(8));
-        back.setOnClickListener(v -> setMode(GAMES));
+        back.setOnClickListener(v -> setMode(beforeGame));
         top.addView(back, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView score = label("", t.acc, 16, true);
         top.addView(score);
