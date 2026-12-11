@@ -30,17 +30,17 @@ jobs:
           if [ ! -s app/src/main/assets/whats_new.txt ]; then echo "- $(git log -1 --format=%s)" > app/src/main/assets/whats_new.txt; fi
           cat app/src/main/assets/whats_new.txt
       - name: Build APK
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleRelease --no-daemon
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk MyMusic.apk
+        run: cp app/build/outputs/apk/release/app-release.apk MyMusic.apk
       - name: Build Motorola APK (its own key)
         env:
           MOTO_B64: ${{ secrets.MYMUSIC_KEYSTORE_MOTO }}
         run: |
           if [ -z "$MOTO_B64" ]; then echo "No Motorola key yet, skipping"; exit 0; fi
           echo "$MOTO_B64" | base64 -d > app/mymusic.keystore
-          gradle assembleDebug --no-daemon -PmmVariant=motorola
-          cp app/build/outputs/apk/debug/app-debug.apk MyMusic-Motorola.apk
+          gradle assembleRelease --no-daemon -PmmVariant=motorola
+          cp app/build/outputs/apk/release/app-release.apk MyMusic-Motorola.apk
       - name: Publish download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

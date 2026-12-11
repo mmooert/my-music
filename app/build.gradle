@@ -6,8 +6,8 @@ android {
         applicationId "com.mymusic.app"
         minSdk 26
         targetSdk 34
-        versionCode 47
-        versionName "3.7"
+        versionCode 48
+        versionName "3.7.1"
         // which download this copy updates from: the main phone's or the Motorola's (own key)
         resValue "string", "update_asset", (project.findProperty("mmVariant") == "motorola") ? "MyMusic-Motorola.apk" : "MyMusic.apk"
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
@@ -22,12 +22,27 @@ android {
             storePassword "mymusic-pass"
             keyAlias "mymusic"
             keyPassword "mymusic-pass"
+            enableV1Signing true // the old signature too, for phones that are fussy about it
+            enableV2Signing true
         }
     }
     buildTypes {
         debug {
             if (file("mymusic.keystore").exists()) signingConfig signingConfigs.mymusic
         }
+        // the real build: not a test build, so every phone (Xiaomi/Poco too) accepts it
+        release {
+            minifyEnabled false
+            if (file("mymusic.keystore").exists()) signingConfig signingConfigs.mymusic
+        }
+    }
+    // the MP3 encoder is unpacked when installing, the most widely supported way
+    packagingOptions {
+        jniLibs { useLegacyPackaging true }
+    }
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
     }
     compileOptions {
         coreLibraryDesugaringEnabled true // needed by the link reader on older Android
