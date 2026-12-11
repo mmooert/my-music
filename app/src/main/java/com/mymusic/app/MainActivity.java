@@ -3390,7 +3390,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         va.start();
     }
 
-    /** The celebration: the theme's own moment, a pulse and a little "Best part!" sign. */
+    /** The celebration: the theme's own moment and a pulse (no sign). */
     void bestPartFx() {
         if (screen == null) return;
         // the theme's own moment (code rain glitches, cards shuffle, the sun sets on a beach…); confetti if the background isn't moving
@@ -3401,18 +3401,6 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (npStage != null && npOpen) {
             npStage.animate().scaleX(1.08f).scaleY(1.08f).setDuration(220).withEndAction(() -> npStage.animate().scaleX(1f).scaleY(1f).setDuration(400).start()).start();
         }
-        TextView sign = label(TextUtils.concat(icon(R.drawable.ic_auto, 1f), "  Best part!"), Color.WHITE, 18, true);
-        sign.setPadding(dp(18), dp(10), dp(18), dp(10));
-        sign.setBackground(grad(t.acc2, t.acc, 22));
-        sign.setElevation(dp(12));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.TOP);
-        lp.topMargin = dp(90);
-        screen.addView(sign, lp);
-        sign.setAlpha(0f);
-        sign.setScaleX(0.5f);
-        sign.setScaleY(0.5f);
-        sign.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(350).setInterpolator(new android.view.animation.OvershootInterpolator()).start();
-        handler.postDelayed(() -> sign.animate().alpha(0f).translationY(-dp(30)).setDuration(500).withEndAction(() -> screen.removeView(sign)).start(), 2200);
     }
 
     void startCrossfade(int len) {
