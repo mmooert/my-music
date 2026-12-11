@@ -1,0 +1,173 @@
+@48 3.7.1
+- Works on more phones: the app is now a proper release build, so Poco and other Xiaomi phones can install it
+@47 3.7
+- Swipe left or right to move between Songs, Albums, Favorites and Games; one more swipe from Games opens Convert
+- Rows that scroll sideways, sliders and games keep their own swipes
+@46 3.6.1
+- Chess: the board now shrinks to fit, so you can see every square and the buttons in the tournament
+- The tournament list and chess menu scroll when they're taller than the screen
+- Chess theme: the floating background pieces are much fainter, so they no longer look like they're on top
+@45 3.6
+- Smoother: your songs now load in the background, so the screen no longer freezes when the app starts or after converting
+- Smoother: song names, lyrics and edits are read once instead of again for every song
+- Moving backgrounds use half the work, leaving more power for scrolling and less battery use
+- Widgets can have their own theme: Themes (palette button) then Widgets
+@44 3.5
+- Every theme now changes the songs, the buttons and the letters, not just the background
+- Matrix: green terminal boxes and typewriter letters; Retro arcade: pixel frames and square buttons
+- Chess: songs become light and dark board squares with pieces; serif letters
+- Synthwave and Neon night: glowing neon edges; Ocean, Deep sea and snowy themes: frosted glass with round corners
+- Lava, Pumpkin and Blood moon: a warm glow; Sakura and Mint: little flowers and leaves
+- Galaxy, Aurora, Gold and Royal: twinkles; Coffee: a cup ring; Steel: brushed metal with rivets
+@43 3.4.2
+- Chess: you can now resign against the computer, in the tournament and in two-player games
+- After resigning or a finished game, tap New game to reset the board
+@42 3.4.1
+- In the Wild cards theme every song is a playing card, with a rank and suit in the corners
+- The song playing now gets a gold edge
+@41 3.4
+- New theme "Wild cards": a swirling red and blue background with playing cards floating by and pixel letters
+- New theme "Chess": a sliding chess board with pieces drifting across it
+- Chess tournament: beat 6 players in a row, each one stronger and with their own personality
+- Final boss: Zorg the witty alien, who jokes about your moves (and gets annoyed when you take his pieces)
+- Win the whole tournament to earn a trophy
+@40 3.3
+- Converting keeps going even when you close the app, with a notification showing the progress
+- The line of songs is saved: if the phone closes the app, it carries on next time you open it
+- Tap the notification to open the Convert window
+@39 3.2
+- Convert: the window no longer jumps back to the top while a song converts, so you can scroll, search and add more songs to the line
+- Updates now tell you what's new, both when a new version is ready and the first time you open it
+@38 3.1.1
+- Wrapped: fun fact - how long all your songs take back to back
+@37 3.1
+- Now playing: new "Theme" background (default) plays the theme's moving
+- Smaller Wrapped button
+- Wrapped: Back / Next buttons and swipe
+- Smart shuffle: next song flows from the last (same style, artist not
+- Settings (gear): Smart shuffle and Smooth transitions switches
+@36 3.0.4
+- Bring back the Home / All songs switch
+@35 3.0.3
+- Albums back in the bottom bar, Wrapped button at the top, no Home view
+@34 3.0.2
+- Header: Albums button instead of greeting and name; Wrapped tab in the bottom bar
+@33 3.0.1
+- Tap the My Music name to open Wrapped; remove the home banner
+@32 3.0
+- Wrapped any time, hosted by DJ Byte: minutes listened, top genre with a
+- Listening stats per song (plays + time), kept in backups
+- Lyrics found online (LRCLIB), saved for offline, synced lines scroll
+- Sleep timer (off by default): 15/30/45/60 min, end of song or album
+- Songs fade into each other (2/4/8 s or off)
+- Equalizer with presets, custom bands and bass, per headset
+- Backups restore favourites and albums on another phone
+- Smart playlists: Most played, Not heard in a while, Added this week
+- New home: Wrapped banner, Continue listening, Recently added,
+- Pet levels: grows up, unlocks hats and outfits (wardrobe), and has
+@31 2.29
+- Snake game removed
+- Guess the Song: smaller record, the four answers in a 2 x 2 grid
+@30 2.28
+- My pet widget: Food/Fun/Clean/Energy bars, six buttons (Feed, Play,
+- Music and pet widgets show a still picture of the theme's background
+@29 2.27
+- Every theme has its own moving background: Matrix rains 0s and 1s,
+- Retro arcade writes in pixel letters (Press Start 2P, OFL)
+- New plain themes: White and Dark
+- Pet: four needs (food, fun, clean, energy), six buttons (Feed, Play,
+@28 2.26
+- The downloaded update goes to Android's PackageInstaller (works on new
+- If the download or install fails, a pop-up says why (different download,
+@27 2.25
+- Checks for a new version every 10 minutes while the app is open and when
+- Pop-up: "Save & update" or "Not now"; after Not now, a "Save & update"
+@26 2.24
+- All pop-ups (sort order, menus, questions, confirmations, text inputs)
+@25 2.23
+- Chess (Games): online with a friend on another phone (any WiFi/data,
+- When your opponent moves and you're not on the chess screen: a
+- My pet: adopt the cat/dog/frog/penguin, feed it and play with it;
+- New widgets: small 2x2 cover, slim 4x1 bar
+- 12 more themes
+- Dancing animals stay inside their box when they jump
+@24 2.22
+- Notification's left button cycles: play in order → repeat this song →
+- Buttons squish and spring back; tabs pop; lists slide in row by row;
+- Dancing animal (cat, dog, frog or penguin) in Now playing and the mini
+- Player look: choose the animal or turn it off; animations on/off
+@23 2.21
+- For phones still using Music/o (or Music/Songs): one button moves all
+- README: the two downloads
+@22 2.20
+- Songs go to Music/My Music/Songs (style folders) on a new install;
+- Backup goes to Music/My Music/Backup (older Music/Backup still found
+@21 2.19
+- Auto-organize shows a list: tick the songs to sort, select all/none,
+- "Also make an album for each style": sorted songs are added to your own
+- Before downloading an update, everything is backed up first
+@20 2.18
+- The build also makes MyMusic-Motorola.apk, signed with its own key
+- Each copy's updater downloads its own file, so both phones update
+@19 2.17
+- New app icon: an MP3 player playing the skeletons
+@18 2.16
+- Backup goes to one file, Music/Backup/MyMusic-backup.json, replaced
+- Restore offers the Music/Backup file first (or pick another file);
+- Songs folder: Music/Songs on a new install; anyone already using
+@17 2.15
+- Tapping download (or sharing a link) while one is converting adds it to
+- "Waiting in line" list in Convert with ✕ to take songs out, and a stop
+@16 2.14
+- Play/pause button on each YouTube search result (or tap the result)
+- Stops when you convert, start a song, or close Convert
+@15 2.13
+- 50 drawn (Material-style) icons replace the emoji/symbol buttons
+- Convert: search YouTube or YouTube Music (songs) without an account;
+@14 2.12
+- New ⬇ Convert tab, and "Share → My Music" from the YouTube app
+- Reads the link with NewPipe Extractor, downloads the best audio,
+- Name, creator, genre and cover go inside the MP3 (ID3 tags); can look up
+@13 2.11
+- Builds are signed with one fixed key (from the MYMUSIC_KEYSTORE secret)
+- The app checks for a new version (twice a day, or ⚙ → Check for updates),
+- ⚙ → Back up / Restore: favorites, albums, names, covers, lyrics, looks
+- Release notes carry the version so the app can compare
+@12 2.10
+- Long-press a song → "Find cover & creator": looks the song up on Deezer
+- ⚙ → "Find covers & creators for all songs": checks every song missing a
+- Now playing: song cover shown clear (new default), Blur kept as option;
+@11 2.9
+- Tap the mini player (or the notification) to open a full Now playing
+- Player look (🎨): cover as a spinning Disk or a Picture, normal/big size,
+- Lyrics: add your own per song, tap to show them over the cover
+- Notification and lock screen player: repeat button and heart button
+@10 2.8
+- Long-press a song -> "Delete from phone..." deletes the file for good
+- Up next (☰ in the player): see what plays next, move songs ↑↓, remove,
+- Favorites and your own albums: ⇅ button to move songs around
+- Colours follow the playing song's genre (Metal = Steel, Rock = Lava, ...);
+- Shuffle is now a real mixed order, so Up next is accurate and ⏮ goes back
+- Fix: when an album finishes it no longer jumps to the start; it stays on
+- Keep albums looping; ⏮ on the first song after a loop goes back to the last song
+- New app icon: the skeletons
+@9 2.7
+- Auto-organizer
+@8 2.6
+- Customize screen and Fix this song
+@7 2.5
+- Sort songs, creator albums, edit name & creator, re-read tags
+@6 2.4
+- Find every song on the phone, extra folders, 12 new themes
+@5 2.3
+- New app icon and name; fix widget text
+@4 2.2
+- Home-screen widgets and Recently played
+@3 2.1
+- Music controls in the notification bar and lock screen
+@2 2.0
+- Albums, favorites, search, cover art and mini games
+- Laptop version of My Music
+@1 1.0
+- My Music Android app
+- Add themes, grid/list layouts and spinning record

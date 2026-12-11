@@ -245,6 +245,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     long fadeStart = 0;
     int fadeLen = 0;
     boolean crossStarting = false;
+    /** Where the current song's best part starts (ms), -1 = none found / not worked out yet. */
+    int bestPart = -1;
+    boolean bestShown = false;
+    long bestFor = -1;
     android.media.audiofx.Equalizer eq;
     android.media.audiofx.BassBoost bass;
     final Handler handler = new Handler(Looper.getMainLooper());
@@ -1636,7 +1640,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(label("Settings", t.ink, 20, true));
         android.content.res.ColorStateList stint = android.content.res.ColorStateList.valueOf(t.acc);
         String[][] toggles = {{"smart_shuffle", "Smart shuffle", "Shuffle picks songs that flow into each other (similar style, not the same artist again and again)"},
-                {"smooth_fade", "Smooth transitions", "Songs fade into each other instead of stopping and starting"}};
+                {"smooth_fade", "Smooth transitions", "Songs fade into each other instead of stopping and starting"},
+                {"best_part", "Best part animation", "A burst of colour when a song reaches its best part (the app listens for where the song builds up and is at its strongest)"}};
         for (String[] tg : toggles) {
             android.widget.Switch sw = new android.widget.Switch(this);
             sw.setText(tg[1]);
@@ -2133,6 +2138,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (player != null) player.release();
         songListened = 0;
         songCounted = false;
+        bestPart = -1;
+        bestShown = false;
+        findBestPart(s);
         player = new MediaPlayer();
         player.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -3091,6 +3099,56 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             } catch (Exception ignored) { }
         }
         if (npOpen && npLyrics && lrc != null) syncLyrics(false);
+        // the best part of the song
+        if (bestPart > 0 && player != null && prefs.getBoolean("best_part", true)) {
+            try {
+                int pos = player.getCurrentPosition();
+                if (pos < bestPart - 3000) bestShown = false; // went back before it: celebrate again next time
+                else if (!bestShown && isPlaying() && pos >= bestPart && pos < bestPart + 2500) { bestShown = true; bestPartFx(); }
+            } catch (Exception ignored) { }
+        }
+    }
+
+    /** Works out (once per song, then remembered) where the song is at its most powerful. */
+    void findBestPart(Song s) {
+        if (!prefs.getBoolean("best_part", true) || s == null) return;
+        final String key = editKey(s);
+        final long id = s.id;
+        bestFor = id;
+        JSONObject cache = prefJson("best_parts");
+        if (cache.has(key)) { bestPart = cache.optInt(key, -1); return; }
+        new Thread(() -> {
+            int ms = BestPart.find(getApplicationContext(), s.uri);
+            handler.post(() -> {
+                try {
+                    JSONObject c = prefJson("best_parts");
+                    c.put(key, ms);
+                    prefs.edit().putString("best_parts", c.toString()).apply();
+                } catch (Exception ignored) { }
+                if (bestFor == id) bestPart = ms;
+            });
+        }, "best-part").start();
+    }
+
+    /** The celebration: a burst of colour, a pulse and a little "Best part!" sign. */
+    void bestPartFx() {
+        if (screen == null) return;
+        confetti();
+        if (npStage != null && npOpen) {
+            npStage.animate().scaleX(1.08f).scaleY(1.08f).setDuration(220).withEndAction(() -> npStage.animate().scaleX(1f).scaleY(1f).setDuration(400).start()).start();
+        }
+        TextView sign = label(TextUtils.concat(icon(R.drawable.ic_auto, 1f), "  Best part!"), Color.WHITE, 18, true);
+        sign.setPadding(dp(18), dp(10), dp(18), dp(10));
+        sign.setBackground(grad(t.acc2, t.acc, 22));
+        sign.setElevation(dp(12));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+        lp.topMargin = dp(90);
+        screen.addView(sign, lp);
+        sign.setAlpha(0f);
+        sign.setScaleX(0.5f);
+        sign.setScaleY(0.5f);
+        sign.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(350).setInterpolator(new android.view.animation.OvershootInterpolator()).start();
+        handler.postDelayed(() -> sign.animate().alpha(0f).translationY(-dp(30)).setDuration(500).withEndAction(() -> screen.removeView(sign)).start(), 2200);
     }
 
     void startCrossfade(int len) {
@@ -4179,15 +4237,60 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (seen >= now) return;
         prefs.edit().putInt("seen_vc", now).apply();
         if (seen == 0 && !prefs.contains("last")) return; // brand-new install: nothing to compare with
-        String txt = "";
-        try (java.io.InputStream in = getAssets().open("whats_new.txt")) {
-            txt = new String(readAll(in), "UTF-8");
+        String news = "";
+        // every version since the one you had, so skipped updates aren't missed
+        try (java.io.InputStream in = getAssets().open("changelog.txt")) {
+            news = changesBetween(new String(readAll(in), "UTF-8"), seen, now);
         } catch (Exception ignored) { }
-        String news = bullets(txt);
+        if (news.isEmpty()) {
+            try (java.io.InputStream in = getAssets().open("whats_new.txt")) { news = bullets(new String(readAll(in), "UTF-8")); } catch (Exception ignored) { }
+        }
         if (news.isEmpty()) return;
+        final String nw = news;
+        final int missed = countVersions(nw);
         handler.postDelayed(() -> {
-            try { dialog().setTitle("What's new in " + versionName()).setMessage(news).setPositiveButton("Nice!", null).show(); } catch (Exception ignored) { }
+            try {
+                dialog().setTitle(missed > 1 ? "What's new (you skipped " + (missed - 1) + (missed == 2 ? " update)" : " updates)") : "What's new in " + versionName())
+                        .setMessage(nw).setPositiveButton("Nice!", null).show();
+            } catch (Exception ignored) { }
         }, 900);
+    }
+
+    /** Lines from the changelog for versions after `from`, up to `to`. One version: just its list; several: each under its name. */
+    static String changesBetween(String changelog, long from, long to) {
+        List<String[]> parts = new ArrayList<>(); // {name, bullets}
+        String name = null;
+        StringBuilder cur = null;
+        boolean take = false;
+        for (String line : (changelog + "\n@0 end").split("\n")) {
+            line = line.trim();
+            if (line.startsWith("@")) {
+                if (take && cur != null && cur.length() > 0) parts.add(new String[]{name, cur.toString()});
+                String[] h = line.substring(1).split(" ", 2);
+                long code;
+                try { code = Long.parseLong(h[0]); } catch (Exception e) { code = 0; }
+                take = code > from && code <= to;
+                name = h.length > 1 ? h[1] : "";
+                cur = new StringBuilder();
+            } else if (take && cur != null && line.startsWith("- ")) {
+                cur.append(cur.length() > 0 ? "\n" : "").append("•  ").append(line.substring(2));
+            }
+        }
+        if (parts.isEmpty()) return "";
+        if (parts.size() == 1) return parts.get(0)[1];
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < Math.min(12, parts.size()); i++) {
+            if (b.length() > 0) b.append("\n\n");
+            b.append("Version ").append(parts.get(i)[0]).append("\n").append(parts.get(i)[1]);
+        }
+        if (parts.size() > 12) b.append("\n\n…and ").append(parts.size() - 12).append(" older updates");
+        return b.toString();
+    }
+
+    static int countVersions(String text) {
+        int n = 0;
+        for (String l : text.split("\n")) if (l.startsWith("Version ")) n++;
+        return Math.max(1, n);
     }
 
     static byte[] readAll(java.io.InputStream in) throws java.io.IOException {
@@ -4220,6 +4323,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 JSONArray as = r.optJSONArray("assets");
                 for (int i = 0; as != null && i < as.length(); i++) {
                     JSONObject a = as.getJSONObject(i);
+                    if (a.optString("name").equals("changelog.txt") && newest > versionCode()) { // everything since your version
+                        try {
+                            String all = changesBetween(httpGet(a.optString("browser_download_url")), versionCode(), newest);
+                            if (!all.isEmpty()) news = all;
+                        } catch (Exception ignored) { }
+                    }
                     // each phone downloads the file signed with its own key (MyMusic.apk / MyMusic-Motorola.apk)
                     if (a.optString("name").equals(getString(R.string.update_asset))) apk = a.optString("browser_download_url");
                 }
@@ -7811,13 +7920,160 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     // ---------- games ----------
+    // ---------- your own games: added from the phone, launched with a tap ----------
+    List<String> myGames() {
+        List<String> out = new ArrayList<>();
+        for (String p : prefs.getString("my_games", "").split(",")) if (!p.isEmpty()) out.add(p);
+        return out;
+    }
+
+    void saveMyGames(List<String> l) { prefs.edit().putString("my_games", TextUtils.join(",", l)).apply(); }
+
+    /** A row of your games plus the (+) Add game tile. Nothing is loaded until you tap a game. */
+    View myGamesRow() {
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        hs.addView(row);
+        android.content.pm.PackageManager pm = getPackageManager();
+        List<String> mine = myGames();
+        boolean changed = false;
+        for (String pkg : new ArrayList<>(mine)) {
+            android.content.pm.ApplicationInfo ai;
+            try { ai = pm.getApplicationInfo(pkg, 0); } catch (Exception e) { mine.remove(pkg); changed = true; continue; } // uninstalled
+            LinearLayout tile = gameTile(pm.getApplicationIcon(ai), String.valueOf(pm.getApplicationLabel(ai)));
+            tile.setOnClickListener(v -> launchGame(pkg));
+            tile.setOnLongClickListener(v -> {
+                dialog().setTitle(String.valueOf(pm.getApplicationLabel(ai))).setMessage("Remove it from Your games? (It stays on your phone.)")
+                        .setPositiveButton("Remove", (d, w) -> { List<String> l = myGames(); l.remove(pkg); saveMyGames(l); setMode(GAMES); })
+                        .setNegativeButton("Keep", null).show();
+                return true;
+            });
+            row.addView(tile);
+        }
+        if (changed) saveMyGames(mine);
+        LinearLayout add = new LinearLayout(this);
+        add.setOrientation(LinearLayout.VERTICAL);
+        add.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView plus = label("+", Color.WHITE, 34, true);
+        plus.setGravity(Gravity.CENTER);
+        plus.setBackground(grad(t.acc2, t.acc, 18));
+        add.addView(plus, new LinearLayout.LayoutParams(dp(64), dp(64)));
+        TextView al = label("Add game", t.ink, 12, true);
+        al.setGravity(Gravity.CENTER);
+        al.setPadding(0, dp(6), 0, 0);
+        add.addView(al, new LinearLayout.LayoutParams(dp(76), -2));
+        add.setOnClickListener(v -> pickGames());
+        bounce(add);
+        row.addView(add);
+        return hs;
+    }
+
+    LinearLayout gameTile(android.graphics.drawable.Drawable icon, String name) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER_HORIZONTAL);
+        tile.setPadding(0, 0, dp(12), 0);
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(icon);
+        tile.addView(iv, new LinearLayout.LayoutParams(dp(64), dp(64)));
+        TextView tv = label(name, t.ink, 12, true);
+        tv.setGravity(Gravity.CENTER);
+        tv.setMaxLines(2);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setPadding(0, dp(6), 0, 0);
+        tile.addView(tv, new LinearLayout.LayoutParams(dp(76), -2));
+        bounce(tile);
+        return tile;
+    }
+
+    /** Opens the game. Your music keeps playing in the background (unless the game itself stops other sounds). */
+    void launchGame(String pkg) {
+        Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) { toast("That game can't be opened"); return; }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { startActivity(i); } catch (Exception e) { toast("That game can't be opened"); }
+    }
+
+    /** Lists the games on the phone (and, below, other apps) so you can add them. */
+    void pickGames() {
+        final AlertDialog[] dlg = new AlertDialog[1];
+        LinearLayout box = cardBox();
+        box.addView(label("Add games", t.ink, 20, true));
+        box.addView(label("Tap to add or remove. Some games don't say they're games, so they're under Other apps.", t.mute, 13, false));
+        TextView wait = label("Looking for your games…", t.mute, 14, false);
+        wait.setPadding(0, dp(14), 0, dp(8));
+        box.addView(wait);
+        dlg[0] = showCard(box);
+        dlg[0].setOnDismissListener(d -> { if (mode == GAMES) setMode(GAMES); });
+        final android.content.pm.PackageManager pm = getPackageManager();
+        new Thread(() -> {
+            List<android.content.pm.ResolveInfo> apps = pm.queryIntentActivities(
+                    new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+            List<Object[]> games = new ArrayList<>(), others = new ArrayList<>(); // {pkg, label, icon}
+            Set<String> seen = new HashSet<>();
+            for (android.content.pm.ResolveInfo r : apps) {
+                android.content.pm.ApplicationInfo ai = r.activityInfo.applicationInfo;
+                if (ai.packageName.equals(getPackageName()) || !seen.add(ai.packageName)) continue;
+                boolean game = ai.category == android.content.pm.ApplicationInfo.CATEGORY_GAME
+                        || (ai.flags & android.content.pm.ApplicationInfo.FLAG_IS_GAME) != 0;
+                Object[] it = {ai.packageName, String.valueOf(r.loadLabel(pm)), r.loadIcon(pm)};
+                (game ? games : others).add(it);
+            }
+            java.util.Comparator<Object[]> byName = (x, y) -> ((String) x[1]).compareToIgnoreCase((String) y[1]);
+            Collections.sort(games, byName);
+            Collections.sort(others, byName);
+            handler.post(() -> {
+                if (!dlg[0].isShowing()) return;
+                box.removeView(wait);
+                if (games.isEmpty()) box.addView(label("No apps marked as games. Look under Other apps.", t.mute, 13, false));
+                else box.addView(section("Games"));
+                for (Object[] it : games) box.addView(pickRow(it));
+                if (!others.isEmpty()) box.addView(section("Other apps"));
+                for (Object[] it : others) box.addView(pickRow(it));
+            });
+        }, "find-games").start();
+    }
+
+    View pickRow(Object[] it) {
+        String pkg = (String) it[0];
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(4), dp(6), dp(4), dp(6));
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable((android.graphics.drawable.Drawable) it[2]);
+        row.addView(iv, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        TextView name = label((String) it[1], t.ink, 15, false);
+        name.setPadding(dp(12), 0, dp(8), 0);
+        row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView mark = label("", t.acc, 22, true);
+        row.addView(mark);
+        Runnable show = () -> mark.setText(myGames().contains(pkg) ? ic(R.drawable.ic_check) : "+");
+        show.run();
+        row.setOnClickListener(v -> {
+            List<String> l = myGames();
+            if (l.contains(pkg)) l.remove(pkg); else l.add(pkg);
+            saveMyGames(l);
+            show.run();
+            pop(mark);
+        });
+        return row;
+    }
+
     View buildGamesMenu() {
         ScrollView sv = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(8), dp(16), dp(16));
         sv.addView(box);
-        box.addView(label("Mini games", t.ink, 22, true));
+        box.addView(label("Your games", t.ink, 22, true));
+        TextView ysub = label("Games on your phone. Tap one to play it while your music keeps going.", t.mute, 14, false);
+        ysub.setPadding(0, 0, 0, dp(10));
+        box.addView(ysub);
+        box.addView(myGamesRow());
+        TextView mini = label("Mini games", t.ink, 22, true);
+        mini.setPadding(0, dp(18), 0, 0);
+        box.addView(mini);
         TextView sub = label("Take a break and play.", t.mute, 14, false);
         sub.setPadding(0, 0, 0, dp(10));
         box.addView(sub);
