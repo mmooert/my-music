@@ -374,7 +374,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
         if (hasPermission()) loadSongs();
         else askPermission();
-        handler.post(ticker);
+        startTicker();
         handleIntent(getIntent());
         handler.postDelayed(updateTicker, 4000);
         String updErr = prefs.getString("upd_error", null);
@@ -527,6 +527,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         super.onStop();
         if (stats != null) stats.save(true);
         appVisible = false;
+        applyLoops(); // nothing moves while you can't see it
+        if (powerRx != null) { try { unregisterReceiver(powerRx); } catch (Exception ignored) { } powerRx = null; }
         chessLive = false; // closed: the phone checks for chess moves in the background instead
         if (chessStore().active() && chessStore().result().isEmpty()) ChessStore.schedule(this, true);
         try { if (videoPlayer != null && videoPlayer.isPlaying()) videoPlayer.pause(); } catch (Exception ignored) { }
@@ -536,6 +538,17 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     protected void onStart() {
         super.onStart();
         appVisible = true;
+        savingNow = computeSaving();
+        applyLoops();
+        startTicker();
+        if (powerRx == null) {
+            powerRx = new android.content.BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent i) { updateSaving(true); }
+            };
+            android.content.IntentFilter f = new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+            f.addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+            try { registerReceiver(powerRx, f); } catch (Exception ignored) { }
+        }
         if (loaded && System.currentTimeMillis() - prefs.getLong("upd_checked", 0) > 10 * 60 * 1000L)
             handler.postDelayed(() -> checkForUpdate(false), 1500);
         if (chessStore().active()) { startChessNet(); chessLive = chessNet != null; }
@@ -1673,6 +1686,16 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 show.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); handler.postDelayed(this::bestPartFx, 350); });
             }
         }
+        TextView batH = label("Battery saver", t.ink, 18, true);
+        batH.setPadding(0, dp(18), 0, 0);
+        box.addView(batH);
+        box.addView(choiceRow(new CharSequence[]{"Automatic", "Always on", "Off"}, () -> prefs.getInt("battery_mode", 0), i -> {
+            prefs.edit().putInt("battery_mode", i).apply();
+            updateSaving(true);
+        }));
+        box.addView(label("Automatic turns it on when your phone is saving battery, or is at 20% or less and not charging. "
+                + "It pauses the moving background, the spinning record, the dancing pet and button animations, "
+                + "and only looks for the best part of the song that's playing. Your music plays the same.", t.mute, 12, false));
         TextView findH = label("Find music", t.ink, 18, true);
         findH.setPadding(0, dp(18), 0, 0);
         box.addView(findH);
@@ -2177,7 +2200,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         });
         applyEq();
         if (crossStarting) { try { player.setVolume(0f, 0f); } catch (Exception ignored) { } }
-        if (start) { player.start(); addRecent(s.id); fetchLyrics(s, false); }
+        if (start) { player.start(); addRecent(s.id); fetchLyrics(s, false); startTicker(); }
         prefs.edit().putLong("last", s.id).apply();
         refresh();
         applySongTheme();
@@ -2197,7 +2220,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             return;
         }
         releaseFade();
-        if (player.isPlaying()) player.pause(); else { stopPreview(); player.start(); }
+        if (player.isPlaying()) player.pause(); else { stopPreview(); player.start(); startTicker(); }
         refresh();
         if (stats != null) stats.save(true);
     }
@@ -2291,9 +2314,22 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 } catch (Exception ignored) { }
             }
             try { tickExtras(); } catch (Exception ignored) { }
-            handler.postDelayed(this, 500);
+            // keeps going only while something needs it: the app is open, music plays, a sleep timer or a fade is running
+            boolean playing = false;
+            try { playing = player != null && player.isPlaying(); } catch (Exception ignored) { }
+            if (appVisible || playing || sleepMode != 0 || fadeOld != null) handler.postDelayed(this, appVisible ? 500 : 1000);
+            else { tickerOn = false; lastTick = 0; } // stopped: no battery use while paused in the background
         }
     };
+
+    boolean tickerOn = false;
+
+    void startTicker() {
+        if (tickerOn || handler == null) return;
+        tickerOn = true;
+        handler.removeCallbacks(ticker);
+        handler.post(ticker);
+    }
 
     @Override
     protected void onDestroy() {
@@ -2723,7 +2759,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     new int[]{withAlpha(t.acc, t.light ? 90 : 120), t.bg, t.bg}));
         } else if (bg.equals("theme")) {
             // the theme's own moving background, like on the main screen
-            f.addView(new ThemeFx(this, effectFor(t.name), t.bg, t.acc, t.acc2, t.ink, t.light, fx()), new FrameLayout.LayoutParams(-1, -1));
+            f.addView(new ThemeFx(this, effectFor(t.name), t.bg, t.acc, t.acc2, t.ink, t.light, prefs.getBoolean("fx", true)), new FrameLayout.LayoutParams(-1, -1));
         } else {
             npBgImage = new ImageView(this);
             npBgImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -3165,6 +3201,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (done != null) waiting.add(done);
         bestQueued.put(key, waiting);
         new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); // never slows the app or music down
             int ms = BestPart.find(getApplicationContext(), s.uri);
             handler.post(() -> {
                 List<Runnable> w = bestQueued.remove(key);
@@ -3179,7 +3216,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     void prefetchBest() {
-        if (queue.size() < 2) return;
+        if (queue.size() < 2 || savingNow) return; // battery saver: only the song that's playing
         Song nx = queue.get((qi + 1) % queue.size());
         if (nx != null && !prefJson("best_parts2").has(editKey(nx))) analyse(nx, null);
     }
@@ -3977,7 +4014,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     spin.setInterpolator(new LinearInterpolator());
                     spin.addUpdateListener(a -> { angle = ((float) a.getAnimatedValue() + base) % 360f; invalidate(); });
                 }
-                if (!spin.isStarted()) { base = angle; spin.start(); }
+                if (savingNow) return; // battery saver: the disc stays still
+                if (!spin.isStarted()) { base = angle; spin.start(); loop(spin); }
             } else if (spin != null && spin.isStarted()) {
                 float keep = angle;
                 spin.cancel();
@@ -5506,7 +5544,53 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
 
     // ---------- game-style animations ----------
-    boolean fx() { return prefs.getBoolean("fx", true); }
+    boolean fx() { return prefs.getBoolean("fx", true) && !savingNow; }
+
+    // ---------- battery saver ----------
+    boolean savingNow = false;
+    android.content.BroadcastReceiver powerRx;
+    /** Endless animations (spinning record, dancing pet, pulsing button…): paused when the app is hidden or saving battery. */
+    final Set<ValueAnimator> loops = Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
+    void loop(ValueAnimator a) { loops.add(a); if (!appVisible || savingNow) handler.post(() -> { if (a.isRunning()) a.pause(); }); }
+
+    void applyLoops() {
+        boolean run = appVisible && !savingNow;
+        for (ValueAnimator a : new ArrayList<>(loops)) {
+            if (run) { if (a.isPaused()) a.resume(); }
+            else if (a.isRunning()) a.pause();
+        }
+        ThemeFx.setFrozen(!run);
+    }
+
+    /** 0 = automatic (when the phone saves battery or is at 20% or less and not charging), 1 = always, 2 = never. */
+    boolean computeSaving() {
+        int mode = prefs.getInt("battery_mode", 0);
+        if (mode == 1) return true;
+        if (mode == 2) return false;
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && pm.isPowerSaveMode()) return true;
+            Intent b = registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (b != null) {
+                int lvl = b.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1), sc = b.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+                int st = b.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1);
+                boolean charging = st == android.os.BatteryManager.BATTERY_STATUS_CHARGING || st == android.os.BatteryManager.BATTERY_STATUS_FULL;
+                if (!charging && lvl >= 0 && sc > 0 && lvl * 100 / sc <= 20) return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
+    void updateSaving(boolean tell) {
+        boolean s = computeSaving();
+        if (s == savingNow) return;
+        savingNow = s;
+        applyLoops();
+        refresh();
+        refreshNowPlaying();
+        if (tell) toast(s ? "Battery saver on: moving extras paused" : "Battery saver off");
+    }
 
     /** Buttons squish when pressed and spring back. */
     void bounce(View v) {
@@ -5534,7 +5618,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 a.addUpdateListener(x -> { float f = (float) x.getAnimatedValue(); v.setScaleX(f); v.setScaleY(f); });
                 v.setTag(a);
             }
-            if (!a.isStarted()) a.start();
+            if (!a.isStarted()) { a.start(); loop(a); }
         } else if (a != null && a.isStarted()) { a.cancel(); v.setScaleX(1f); v.setScaleY(1f); }
     }
 
@@ -5645,13 +5729,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 jump = jumpNs == 0 ? 0f : Math.max(0f, 1f - (now - jumpNs) / 0.45e9f);
                 invalidate();
             });
-            if (getWindowVisibility() == VISIBLE) anim.start();
+            if (getWindowVisibility() == VISIBLE && !savingNow) { anim.start(); loop(anim); }
         }
 
         @Override protected void onWindowVisibilityChanged(int v) {
             super.onWindowVisibilityChanged(v);
             if (anim == null) return;
-            if (v == VISIBLE) { if (!anim.isStarted()) anim.start(); } else anim.cancel(); // no battery use when hidden
+            if (v == VISIBLE && !savingNow) { if (!anim.isStarted()) { anim.start(); loop(anim); } } else anim.cancel(); // no battery use when hidden
         }
 
         @Override protected void onDetachedFromWindow() {
@@ -7365,7 +7449,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     spin.setInterpolator(new LinearInterpolator());
                     spin.addUpdateListener(a -> setRotation(((float) a.getAnimatedValue() + base) % 360f));
                 }
-                if (!spin.isStarted()) { base = getRotation(); spin.start(); }
+                if (savingNow) return; // battery saver: the record stays still
+                if (!spin.isStarted()) { base = getRotation(); spin.start(); loop(spin); }
             } else if (spin != null && spin.isStarted()) {
                 base = getRotation();
                 spin.cancel();
@@ -7615,7 +7700,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             screen.addView(frame, new FrameLayout.LayoutParams(-1, -1));
         } else {
             if (prefs.getBoolean("theme_fx", true))
-                screen.addView(new ThemeFx(this, effectFor(t.name), t.bg, t.acc, t.acc2, t.ink, t.light, fx()), new FrameLayout.LayoutParams(-1, -1));
+                screen.addView(new ThemeFx(this, effectFor(t.name), t.bg, t.acc, t.acc2, t.ink, t.light, prefs.getBoolean("fx", true)), new FrameLayout.LayoutParams(-1, -1));
             else screen.setBackgroundColor(t.bg);
             screen.addView(root, new FrameLayout.LayoutParams(-1, -1));
         }

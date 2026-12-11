@@ -30,6 +30,18 @@ final class ThemeFx extends View {
     long lastFrame = 0;
     // ---- the best part of a song: the background goes wild for a few seconds, then settles back
     static final java.util.Set<ThemeFx> live = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    /** Battery saver or the app is hidden: every background stands still (drawn once). */
+    static volatile boolean frozen = false;
+
+    static void setFrozen(boolean f) {
+        if (frozen == f) return;
+        frozen = f;
+        for (ThemeFx v : new java.util.ArrayList<>(live)) {
+            if (v.anim == null) continue;
+            if (f) v.anim.cancel();
+            else if (v.getWindowVisibility() == VISIBLE && !v.anim.isStarted()) { v.lastFrame = 0; v.anim.start(); }
+        }
+    }
     static final float BOOST_LEN = 6f;
     long boostAt = 0;
     float bl = 0f, bs = 0f; // how strong the moment is now (0..1), seconds since it started
@@ -125,14 +137,14 @@ final class ThemeFx extends View {
             t += dt * (1f + boostSpeed() * bl); // runs faster during a song's best part
             invalidate();
         });
-        if (getWindowVisibility() == VISIBLE) anim.start();
+        if (getWindowVisibility() == VISIBLE && !frozen) anim.start();
         live.add(this);
     }
 
     @Override protected void onWindowVisibilityChanged(int v) {
         super.onWindowVisibilityChanged(v);
         if (anim == null) return;
-        if (v == VISIBLE) { if (!anim.isStarted()) anim.start(); } else anim.cancel(); // no battery use when hidden
+        if (v == VISIBLE && !frozen) { if (!anim.isStarted()) { lastFrame = 0; anim.start(); } } else anim.cancel(); // no battery use when hidden
     }
 
     @Override protected void onDetachedFromWindow() {
