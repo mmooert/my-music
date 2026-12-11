@@ -1623,8 +1623,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(label("Settings", t.ink, 20, true));
         android.content.res.ColorStateList stint = android.content.res.ColorStateList.valueOf(t.acc);
         String[][] toggles = {{"smart_shuffle", "Smart shuffle", "Shuffle picks songs that flow into each other (similar style, not the same artist again and again)"},
-                {"smooth_fade", "Smooth transitions", "Songs fade into each other instead of stopping and starting"},
-                {"best_part", "Best part animation", "When a song reaches its best part, the album covers move in your theme's own way: in Wild cards they shuffle, in Matrix they glitch, in Sunset they sink like the sun… (the app listens for where the song builds up and is at its strongest)"}};
+                {"smooth_fade", "Smooth transitions", "Songs fade into each other instead of stopping and starting"}};
         for (String[] tg : toggles) {
             android.widget.Switch sw = new android.widget.Switch(this);
             sw.setText(tg[1]);
@@ -1641,14 +1640,6 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             sw.setPadding(0, dp(8), 0, 0);
             box.addView(sw);
             box.addView(label(tg[2], t.mute, 12, false));
-            if (tg[0].equals("best_part")) {
-                Button show = pill("Show me", false);
-                show.setTextSize(13);
-                LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-2, dp(38));
-                sl.setMargins(0, dp(6), 0, 0);
-                box.addView(show, sl);
-                show.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); handler.postDelayed(this::bestPartFx, 350); });
-            }
         }
         TextView batH = label("Battery saver", t.ink, 18, true);
         batH.setPadding(0, dp(18), 0, 0);
@@ -1658,8 +1649,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             updateSaving(true);
         }));
         box.addView(label("Automatic turns it on when your phone is saving battery, or is at 20% or less and not charging. "
-                + "It pauses the moving background, the spinning record, the dancing pet and button animations, "
-                + "and only looks for the best part of the song that's playing. Your music plays the same.", t.mute, 12, false));
+                + "It pauses the moving background, the spinning record, the dancing pet and button animations. "
+                + "Your music plays the same.", t.mute, 12, false));
         TextView findH = label("Find music", t.ink, 18, true);
         findH.setPadding(0, dp(18), 0, 0);
         box.addView(findH);
@@ -3125,7 +3116,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
         if (npOpen && npLyrics && lrc != null) syncLyrics(false);
         // the best part of the song
-        if (bestPart > 0 && player != null && prefs.getBoolean("best_part", true)) {
+        if (bestPart > 0 && player != null && false /* best part feature removed */) {
             try {
                 int pos = player.getCurrentPosition();
                 if (pos < bestPart - 3000) bestShown = false; // went back before it: celebrate again next time
@@ -3142,7 +3133,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
      *  Then listens to the next song in line too, so it's ready before it starts. */
     void findBestPart(Song s) {
         bestBusy = false;
-        if (!prefs.getBoolean("best_part", true) || s == null) { showBestPart(); return; }
+        if (!false /* best part feature removed */ || s == null) { showBestPart(); return; }
         final String key = editKey(s);
         final long id = s.id;
         bestFor = id;
@@ -3187,7 +3178,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     /** "Finding the best part…" while it listens, then "Best part 1:23" (tap to go there) and a star on the progress bars. */
     void showBestPart() {
-        boolean on = prefs.getBoolean("best_part", true);
+        boolean on = false /* best part feature removed */;
         int mark = on && bestPart > 0 ? bestPart : -1;
         if (seek instanceof MarkSeekBar) ((MarkSeekBar) seek).setMark(mark);
         if (npSeek instanceof MarkSeekBar) ((MarkSeekBar) npSeek).setMark(mark);
