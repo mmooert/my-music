@@ -2187,14 +2187,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         prepare(true);
     }
 
+    /** One tap always goes to the song before (from the first song: the last one). To restart a song, drag the bar to the start. */
     public void prev() {
         if (queue.isEmpty()) return;
-        int pos = 0;
-        try { if (player != null) pos = player.getCurrentPosition(); } catch (Exception ignored) { }
-        // Just looped back to the first song: ⏮ goes back to the album's last song
-        // (within the first 10 seconds, instead of only restarting the first song)
-        boolean backToLast = wrapped && qi == 0 && pos <= 10000;
-        if (!backToLast && player != null && pos > 3000) { player.seekTo(0); return; }
         wrapped = false;
         qi = (qi - 1 + queue.size()) % queue.size();
         prepare(true);
