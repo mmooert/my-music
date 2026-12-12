@@ -247,6 +247,34 @@ final class PetCare {
         return b.toString();
     }
 
+    /** A short pick-me-up for every day of the year (the same one all day, a new one tomorrow). */
+    static final String[] QUOTES = {
+            "Small steps still move you forward.", "You don't have to be perfect to be amazing.", "Today is a good day to try again.",
+            "Be proud of how far you've come.", "Your best is enough.", "Hard days make strong people.",
+            "Believe you can, and you're halfway there.", "Every expert was once a beginner.", "Rest if you must, but don't quit.",
+            "You are braver than you think.", "Mistakes mean you're learning.", "Make today a little better than yesterday.",
+            "Kindness is always cool.", "Your future self will thank you.", "Do it for the version of you that dreamed of this.",
+            "Progress, not perfection.", "Stars can't shine without darkness.", "One song, one smile, one step at a time.",
+            "You've survived every bad day so far.", "Big things start small.", "Be the reason someone smiles today.",
+            "Focus on what you can control.", "It's okay to start slow. Just start.", "Practice makes progress.",
+            "You are stronger than you feel right now.", "Good things take time.", "Chase the feeling, not the fear.",
+            "Turn the music up and keep going.", "Dream big, work hard, stay humble.", "Nobody is you, and that's your superpower.",
+            "Today's effort is tomorrow's result.", "Stay curious.", "Be patient with yourself.", "Courage is doing it scared.",
+            "A little every day adds up to a lot.", "Fall down seven times, stand up eight.", "You can do hard things.",
+            "Choose progress over excuses.", "Your vibe is your power.", "The comeback is always stronger.",
+            "Don't count the days, make the days count.", "Keep going: you're closer than you think.", "Be loud about the things you love.",
+            "Rainy days grow flowers.", "Learn something new today.", "Your dreams are worth the effort.",
+            "Smile, you're doing better than you think.", "Be someone's good song today.", "Water yourself like a plant: sleep, food, sunlight.",
+            "Every day is a fresh page.", "Believe in your own rhythm.", "The best view comes after the hardest climb.",
+            "Trust the process.", "You matter more than you know.", "Tiny wins are still wins.", "Be gentle with your heart today.",
+            "Shine in your own way.", "If it makes you happy, it matters.", "You've got this. I believe in you."
+    };
+
+    static String quoteToday() {
+        long day = System.currentTimeMillis() / 86_400_000L;
+        return QUOTES[(int) (day % QUOTES.length)];
+    }
+
     String loveLevel() {
         if (love < 10) return "New friends";
         if (love < 30) return "Good friends";

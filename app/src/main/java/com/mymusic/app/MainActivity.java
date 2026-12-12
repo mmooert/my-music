@@ -105,6 +105,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             new Theme("White", "#FFFFFF", "#F2F2F2", "#111111", "#6B6B6B", "#1F1F1F", "#4A4A4A", true),
             new Theme("Matrix", "#040A05", "#0C1A0E", "#D9FFE0", "#6FA77A", "#00FF66", "#7CFF00", false),
             new Theme("Wild cards", "#16193A", "#242958", "#FFFFFF", "#A9B3D9", "#FE5F55", "#2E9BFF", false),
+            new Theme("Cassette", "#1E1813", "#2A2420", "#F6E7C8", "#BFA98A", "#FF6B35", "#F7C548", false),
+            new Theme("Vinyl", "#101010", "#1C1C1C", "#FFFFFF", "#A0A0A0", "#E63946", "#F1C40F", false),
+            new Theme("Game Boy", "#0F380F", "#306230", "#C4DE4A", "#8BAC0F", "#8BAC0F", "#9BBC0F", false),
+            new Theme("Comic", "#FFF8E7", "#FFFFFF", "#111111", "#555555", "#E63946", "#1D7BFF", true),
     };
 
     /** The themes before 4.0, in their old order (to move a saved theme over). */
@@ -115,6 +119,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         switch (theme) {
             case "Matrix": return "matrix";
             case "Wild cards": return "cards";
+            case "Cassette": return "cassette";
+            case "Vinyl": return "vinyl";
+            case "Game Boy": return "gameboy";
+            case "Comic": return "comic";
             case "Chess": return "chess";
             case "Retro arcade": return "retro";
             case "Synthwave": return "synth";
@@ -138,7 +146,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     /** Retro arcade writes everything in pixel letters. */
     Typeface pixelFont;
-    boolean pixelText() { return t != null && (t.name.equals("Retro arcade") || t.name.equals("Wild cards")) && prefs.getBoolean("pixel_font", true); }
+    boolean pixelText() { return t != null && (t.name.equals("Wild cards") || t.name.equals("Game Boy")) && prefs.getBoolean("pixel_font", true); }
     Typeface pixel() {
         if (pixelFont == null) { try { pixelFont = Typeface.createFromAsset(getAssets(), "fonts/PressStart2P-Regular.ttf"); } catch (Exception e) { pixelFont = Typeface.MONOSPACE; } }
         return pixelFont;
@@ -269,6 +277,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             case "retro": case "matrix": return 0.12f;
             case "chess": return 0.3f;
             case "rain": return 0.45f;
+            case "gameboy": return 0.15f;
+            case "comic": return 0.35f;
+            case "cassette": return 0.6f;
             case "bubbles": case "snow": return 1.35f;
             default: return 1f;
         }
@@ -279,6 +290,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         int st = bold ? Typeface.BOLD : Typeface.NORMAL;
         switch (look()) {
             case "matrix": return Typeface.create(Typeface.MONOSPACE, st);
+            case "cassette": return Typeface.create("sans-serif-condensed", Typeface.BOLD);
+            case "vinyl": return Typeface.create(Typeface.SERIF, st);
+            case "comic": return Typeface.create("casual", Typeface.BOLD);
             case "chess": case "steam": return Typeface.create(Typeface.SERIF, st);
             case "dust": return t.name.startsWith("Paper") ? Typeface.create(Typeface.SERIF, st) : Typeface.create("sans-serif", st);
             case "synth": case "neon": return Typeface.create("sans-serif-condensed", Typeface.BOLD);
@@ -5655,6 +5669,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
         String hat = "none", outfit = "none";
         float grow = 1f;
+        /** In My pet it stays awake (breathing, blinking, looking around) instead of napping when no music plays. */
+        boolean awake = false;
+        String react = "";
+        long reactNs = 0;
+
+        /** Shows what you just did: eating, playing with a ball, bubbles, hearts, a happy spin, falling asleep. */
+        void react(String what) { react = what; reactNs = System.nanoTime(); if (what.equals("play")) jumpNs = reactNs; }
 
         PetView(Context c, String kind) {
             super(c);
@@ -5715,10 +5736,23 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             hop += (float) Math.sin(jump * Math.PI) * 14f;
             float tilt = playing ? (float) Math.sin(t0 * Math.PI * 1.05) * 7f : 0f;
             long now = System.currentTimeMillis();
-            if (blinkAt == 0 || now > blinkAt + 160) { if (random.nextInt(220) == 0) blinkAt = now; }
+            if (blinkAt == 0 || now > blinkAt + 160) { if (random.nextInt(awake ? 120 : 220) == 0) blinkAt = now; }
             boolean blink = now - blinkAt < 160;
-            boolean asleep = !playing && jump == 0;
-            float wag = playing ? (float) Math.sin(t0 * 9) * 10 : 2;
+            boolean idle = awake && !playing && !forceSleep;
+            boolean asleep = forceSleep || (!playing && !idle && jump == 0);
+            float wag = playing ? (float) Math.sin(t0 * 9) * 10 : idle ? (float) Math.sin(t0 * 3) * 6 : 2;
+            if (idle) { // breathing, looking around now and then
+                hop += (float) (Math.sin(t0 * 2.2) * 1.6 + 1.6);
+                tilt += (float) Math.sin(t0 * 0.55) * 5f;
+            }
+            float rs = reactNs == 0 ? 99 : (System.nanoTime() - reactNs) / 1e9f;
+            if (rs < 1.8f) switch (react) {
+                case "feed": hop += (float) Math.abs(Math.sin(rs * 14)) * 4f * (1.8f - rs); break; // chewing
+                case "play": hop += (float) Math.abs(Math.sin(rs * Math.PI * 1.7)) * 16f; break;    // bouncing about
+                case "cuddle": tilt += (float) Math.sin(rs * 8) * 8f * (1.8f - rs); break;          // wiggling happily
+                case "treat": tilt += 360f * Math.min(1f, rs / 0.8f); break;                        // a happy spin
+                default: break;
+            }
 
             // drawn a bit smaller and sitting at the bottom, so jumps and dancing stay inside the box
             float s0 = 0.72f, ox = size * (1 - s0) / 2f, oy = size * (1 - s0);
@@ -5734,6 +5768,50 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
             p.setStyle(Paint.Style.FILL);
             p.setTextAlign(Paint.Align.CENTER);
+            if (rs < 1.8f) { // what it's doing, drawn around it
+                float f = 1 - rs / 1.8f;
+                switch (react) {
+                    case "feed": // a bowl and crumbs
+                        p.setColor(withAlpha(0xFF8D6E63, (int) (255 * f)));
+                        c.drawRoundRect(X(62), X(86), X(86), X(96), X(4), X(4), p);
+                        p.setColor(withAlpha(0xFFFFC857, (int) (255 * f)));
+                        for (int k = 0; k < 4; k++) c.drawCircle(X(66 + k * 5), X(84 - (float) Math.abs(Math.sin(rs * 9 + k)) * 6), X(1.8f), p);
+                        p.setTextSize(X(10)); p.setColor(withAlpha(t.ink, (int) (230 * f)));
+                        c.drawText("nom nom", X(50), X(16), p);
+                        break;
+                    case "play": { // a ball bouncing next to it
+                        float by = 90 - (float) Math.abs(Math.sin(rs * Math.PI * 2.2)) * 40;
+                        p.setColor(withAlpha(t.acc, (int) (255 * f))); c.drawCircle(X(84), X(by), X(6), p);
+                        p.setColor(withAlpha(Color.WHITE, (int) (200 * f))); c.drawCircle(X(82), X(by - 2), X(1.8f), p);
+                        break;
+                    }
+                    case "wash": // bubbles rising
+                        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(X(1.2f));
+                        for (int k = 0; k < 7; k++) {
+                            float q = (rs * 0.7f + k * 0.15f) % 1f;
+                            p.setColor(withAlpha(0xFF64B5F6, (int) (230 * f * (1 - q))));
+                            c.drawCircle(X(20 + k * 10), X(90 - q * 70), X(3 + (k % 3) * 1.5f), p);
+                        }
+                        p.setStyle(Paint.Style.FILL);
+                        break;
+                    case "cuddle": // little hearts floating up
+                        p.setTextSize(X(12));
+                        for (int k = 0; k < 3; k++) {
+                            float q = (rs * 0.8f + k * 0.3f) % 1f;
+                            p.setColor(withAlpha(0xFFFF4F6D, (int) (255 * f * (1 - q))));
+                            c.drawText("\u2665", X(30 + k * 20), X(40 - q * 30), p);
+                        }
+                        break;
+                    case "treat": // sparkles
+                        p.setColor(withAlpha(0xFFFFD54F, (int) (255 * f)));
+                        for (int k = 0; k < 6; k++) {
+                            double an = k * Math.PI / 3 + rs * 2;
+                            c.drawCircle(X(50 + (float) Math.cos(an) * (30 + rs * 10)), X(55 + (float) Math.sin(an) * (30 + rs * 10)), X(2.2f), p);
+                        }
+                        break;
+                    default: break;
+                }
+            }
             if (playing) {
                 float k = (t0 * 0.7f) % 1f;
                 p.setColor(withAlpha(t.acc, (int) (255 * (1 - k))));
@@ -5842,6 +5920,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             LinearLayout.LayoutParams rbl = new LinearLayout.LayoutParams(-1, dp(190));
             rbl.setMargins(0, dp(8), 0, dp(4));
             box.addView(roomBox, rbl);
+            big.awake = true;
+            // today's quote from your pet (a new one every day)
+            TextView quote = label("", t.ink, 14, false);
+            quote.setPadding(dp(14), dp(10), dp(14), dp(10));
+            quote.setBackground(round(withAlpha(t.acc, 36), 16));
+            quote.setText(TextUtils.concat(icon(R.drawable.ic_auto, 1f), "  \u201C" + PetCare.quoteToday() + "\u201D  \u2014 " + pet.name));
+            LinearLayout.LayoutParams ql = new LinearLayout.LayoutParams(-1, -2);
+            ql.setMargins(0, dp(6), 0, dp(4));
+            box.addView(quote, ql);
             TextView status = label("", t.ink, 15, true);
             status.setGravity(Gravity.CENTER);
             box.addView(status);
@@ -5928,6 +6015,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     PetCare c = new PetCare(this);
                     int before = c.streak, lvBefore = c.level();
                     toast(acts[k].apply(c));
+                    big.react(new String[]{"feed", "play", "wash", "cuddle", "treat", "sleep"}[k]);
                     if (c.level() > lvBefore) {
                         String un = c.unlocksAt(c.level());
                         handler.postDelayed(() -> {
@@ -6179,6 +6267,56 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(withAlpha(t.acc, cur ? 200 : 45));
                     c.drawCircle(box.right - dp(small ? 16 : 22), box.top + dp(small ? 16 : 22), dp(small ? 9 : 13), p);
                     if (cur) { p.setStrokeWidth(dp(2)); c.drawRoundRect(box, r, r, p); }
+                    break;
+                }
+                case "cassette": { // a cassette tape: dark shell, screws, a striped label edge and the two reel holes
+                    p.setColor(0xFF2A2420); c.drawRoundRect(box, r, r, p);
+                    int[] band = {0xFFFF6B35, 0xFFF7C548, 0xFF2EC4B6};
+                    float bh = dp(small ? 3 : 4);
+                    for (int k = 0; k < 3; k++) { p.setColor(band[k]); c.drawRect(box.left + r * 0.6f, box.top + dp(6) + k * bh, box.right - r * 0.6f, box.top + dp(6) + (k + 1) * bh, p); }
+                    p.setColor(0xFF6B5D52);
+                    float sc = dp(2);
+                    for (float[] q : new float[][]{{box.left + dp(7), box.top + dp(7)}, {box.right - dp(7), box.top + dp(7)}, {box.left + dp(7), box.bottom - dp(7)}, {box.right - dp(7), box.bottom - dp(7)}})
+                        c.drawCircle(q[0], q[1], sc, p);
+                    if (!small) {
+                        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(0x66F6E7C8);
+                        c.drawCircle(box.centerX() - dp(22), box.bottom - dp(12), dp(5), p);
+                        c.drawCircle(box.centerX() + dp(22), box.bottom - dp(12), dp(5), p);
+                    }
+                    if (cur) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(t.acc); c.drawRoundRect(box, r, r, p); }
+                    break;
+                }
+                case "vinyl": { // a record sleeve with the record sliding out of it
+                    float rr = box.height() * (small ? 0.42f : 0.36f);
+                    float cx = box.right - rr * 0.35f, cy = box.top + (small ? box.height() / 2f : rr + dp(10));
+                    p.setColor(0xFF0B0B0B); c.drawCircle(cx, cy, rr, p);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(0.7f)); p.setColor(0x22FFFFFF);
+                    for (float g = rr * 0.45f; g < rr; g += dp(3)) c.drawCircle(cx, cy, g, p);
+                    p.setStyle(Paint.Style.FILL); p.setColor(cur ? t.acc2 : t.acc); c.drawCircle(cx, cy, rr * 0.3f, p);
+                    p.setColor(0xFF0B0B0B); c.drawCircle(cx, cy, dp(1.5f), p);
+                    p.setColor(t.card); c.drawRoundRect(box.left, box.top, box.right - rr * 0.9f, box.bottom, r, r, p);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1)); p.setColor(0x33FFFFFF);
+                    c.drawRoundRect(box.left, box.top, box.right - rr * 0.9f, box.bottom, r, r, p);
+                    break;
+                }
+                case "gameboy": { // a game cartridge: grey, ridges at the top, a cut corner
+                    Path cart = new Path();
+                    float cut = dp(small ? 8 : 12);
+                    cart.moveTo(box.left, box.top); cart.lineTo(box.right - cut, box.top); cart.lineTo(box.right, box.top + cut);
+                    cart.lineTo(box.right, box.bottom); cart.lineTo(box.left, box.bottom); cart.close();
+                    p.setColor(cur ? 0xFF8BAC0F : 0xFF4A5A3A); c.drawPath(cart, p);
+                    p.setColor(0x33000000);
+                    for (int k = 0; k < 4; k++) c.drawRect(box.left + dp(10), box.top + dp(4) + k * dp(3), box.right - cut - dp(6), box.top + dp(5) + k * dp(3), p);
+                    p.setColor(0xFF0F380F);
+                    c.drawRect(box.left + dp(6), box.top + dp(18), box.right - dp(6), box.bottom - dp(6), p);
+                    break;
+                }
+                case "comic": { // a comic panel: thick black frame and a solid shadow
+                    p.setColor(0xFF111111);
+                    c.drawRoundRect(box.left + dp(4), box.top + dp(4), box.right + dp(2), box.bottom + dp(2), r, r, p);
+                    p.setColor(cur ? 0xFFFFF176 : 0xFFFFFFFF); c.drawRoundRect(box.left, box.top, box.right - dp(2), box.bottom - dp(2), r, r, p);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(3)); p.setColor(0xFF111111);
+                    c.drawRoundRect(box.left, box.top, box.right - dp(2), box.bottom - dp(2), r, r, p);
                     break;
                 }
                 case "rain": { // brushed metal with rivets
@@ -7649,7 +7787,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
             screen.addView(frame, new FrameLayout.LayoutParams(-1, -1));
         } else {
-            if (prefs.getBoolean("theme_fx", true))
+            if (prefs.getBoolean("theme_fx", true) || ThemeFx.still(effectFor(t.name))) // still pictures always show
                 screen.addView(new ThemeFx(this, effectFor(t.name), t.bg, t.acc, t.acc2, t.ink, t.light, prefs.getBoolean("fx", true)), new FrameLayout.LayoutParams(-1, -1));
             else screen.setBackgroundColor(t.bg);
             screen.addView(root, new FrameLayout.LayoutParams(-1, -1));
@@ -8009,7 +8147,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(custom, cpl);
         final boolean genreOn = false;
         android.widget.CheckBox moving = new android.widget.CheckBox(this);
-        moving.setText("Moving backgrounds (Matrix rain, floating cards)");
+        moving.setText("Moving backgrounds (Matrix rain, floating cards; the newer themes stay still)");
         moving.setTextColor(t.ink);
         moving.setButtonTintList(android.content.res.ColorStateList.valueOf(t.acc));
         moving.setChecked(prefs.getBoolean("theme_fx", true));

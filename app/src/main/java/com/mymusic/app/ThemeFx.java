@@ -124,7 +124,7 @@ final class ThemeFx extends View {
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (!animate) return;
+        if (!animate || still(fx)) return; // these themes have a still picture, it never moves
         anim = ValueAnimator.ofFloat(0f, 1f);
         anim.setDuration(1000);
         anim.setRepeatCount(ValueAnimator.INFINITE);
@@ -182,6 +182,10 @@ final class ThemeFx extends View {
             case "dust": dust(c, w, h); break;
             case "cards": cards(c, w, h); break;
             case "chess": chess(c, w, h); break;
+            case "cassette": cassette(c, w, h); break;
+            case "vinyl": vinyl(c, w, h); break;
+            case "gameboy": gameboy(c, w, h); break;
+            case "comic": comic(c, w, h); break;
             default: orbs(c, w, h);
         }
         if (bl > 0) { p.setShader(null); p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.LEFT); boost(c, w, h); p.setShader(null); }
@@ -656,6 +660,76 @@ final class ThemeFx extends View {
     }
 
     // ---- Chess: a board slowly sliding by, with pieces drifting over it
+    /** Themes whose background is a still picture. */
+    static boolean still(String fx) { return fx.equals("cassette") || fx.equals("vinyl") || fx.equals("gameboy") || fx.equals("comic"); }
+
+    // ---- Cassette: 80s stripes across a corner and two big tape reels
+    void cassette(Canvas c, int w, int h) {
+        int[] band = {0xFFFF6B35, 0xFFF7C548, 0xFF2EC4B6, 0xFFE71D36};
+        c.save();
+        c.rotate(-24, 0, h);
+        for (int k = 0; k < 4; k++) { p.setColor(a(band[k], 0.22f)); c.drawRect(-w, h - h * 0.28f + k * 16 * d, w * 2, h - h * 0.28f + (k + 1) * 16 * d, p); }
+        c.restore();
+        p.setStyle(Paint.Style.STROKE);
+        for (int k = 0; k < 2; k++) {
+            float cx = w * (k == 0 ? 0.62f : 0.9f), cy = h * 0.17f, r = 34 * d;
+            p.setStrokeWidth(3 * d); p.setColor(a(ink, 0.08f)); c.drawCircle(cx, cy, r, p);
+            p.setStrokeWidth(10 * d); c.drawCircle(cx, cy, r * 0.55f, p);
+            p.setStrokeWidth(3 * d);
+            for (int s = 0; s < 6; s++) { double an = s * Math.PI / 3; c.drawLine(cx, cy, cx + (float) Math.cos(an) * r * 0.3f, cy + (float) Math.sin(an) * r * 0.3f, p); }
+        }
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    // ---- Vinyl: a big record in the corner, grooves and a red label
+    void vinyl(Canvas c, int w, int h) {
+        float cx = w * 0.95f, cy = h * 0.88f, r = Math.max(w, h) * 0.5f;
+        p.setColor(0xFF070707); c.drawCircle(cx, cy, r, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(d);
+        for (float g = r * 0.38f; g < r; g += 5 * d) { p.setColor(a(0xFFFFFF, g % (15 * d) < 5 * d ? 0.06f : 0.03f)); c.drawCircle(cx, cy, g, p); }
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(a(acc, 0.7f)); c.drawCircle(cx, cy, r * 0.3f, p);
+        p.setColor(0xFF070707); c.drawCircle(cx, cy, 6 * d, p);
+        p.setColor(a(0xFFFFFF, 0.05f)); // the shine
+        c.drawArc(cx - r, cy - r, cx + r, cy + r, 200, 25, true, p);
+    }
+
+    // ---- Game Boy: the green screen's little pixels and a dark frame
+    void gameboy(Canvas c, int w, int h) {
+        float g = 5 * d;
+        p.setColor(a(0x000000, 0.10f));
+        for (float y = 0; y < h; y += g) c.drawRect(0, y, w, y + d * 0.6f, p);
+        for (float x = 0; x < w; x += g) c.drawRect(x, 0, x + d * 0.6f, h, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(14 * d); p.setColor(a(0x000000, 0.25f));
+        c.drawRect(0, 0, w, h, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    // ---- Comic: halftone dots fading from two corners and a "POW" burst
+    void comic(Canvas c, int w, int h) {
+        float g = 14 * d, maxD = (float) Math.hypot(w, h) * 0.55f;
+        for (float y = g / 2; y < h; y += g)
+            for (float x = g / 2; x < w; x += g) {
+                float d1 = (float) Math.hypot(x, y) / maxD, d2 = (float) Math.hypot(w - x, h - y) / maxD;
+                float k1 = Math.max(0, 1 - d1), k2 = Math.max(0, 1 - d2);
+                if (k1 > 0) { p.setColor(a(acc, 0.18f)); c.drawCircle(x, y, k1 * g * 0.42f, p); }
+                if (k2 > 0) { p.setColor(a(acc2, 0.18f)); c.drawCircle(x, y, k2 * g * 0.42f, p); }
+            }
+        float bx = w * 0.82f, by = h * 0.12f, R = 46 * d;
+        Path burst = new Path();
+        for (int k = 0; k < 24; k++) {
+            double an = k * Math.PI / 12;
+            float rr = k % 2 == 0 ? R : R * 0.62f;
+            float x = bx + (float) Math.cos(an) * rr, y = by + (float) Math.sin(an) * rr;
+            if (k == 0) burst.moveTo(x, y); else burst.lineTo(x, y);
+        }
+        burst.close();
+        p.setColor(a(0xFFE14D, 0.55f)); c.drawPath(burst, p);
+        p.setTextAlign(Paint.Align.CENTER); p.setFakeBoldText(true); p.setTextSize(20 * d); p.setColor(a(0x111111, 0.5f));
+        c.drawText("POW!", bx, by + 7 * d, p);
+        p.setFakeBoldText(false); p.setTextAlign(Paint.Align.LEFT);
+    }
+
     static final String[] PIECES = {"\u265A", "\u265B", "\u265C", "\u265D", "\u265E", "\u265F"};
     void chess(Canvas c, int w, int h) {
         float sq = 46 * d, off = (t * 6 * d) % (sq * 2);
