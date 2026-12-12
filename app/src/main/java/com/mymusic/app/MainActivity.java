@@ -178,7 +178,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     final LinkedHashSet<Long> favs = new LinkedHashSet<>();
     final List<Long> recent = new ArrayList<>();
 
-    static final int SONGS = 0, ALBUMS = 1, FAVS = 2, GAMES = 3, ALBUM = 4, GAME = 5, RECENT = 6;
+    static final int SONGS = 0, ALBUMS = 1, FAVS = 2, GAMES = 3, ALBUM = 4, GAME = 5, RECENT = 6, ADDED = 7;
     int mode = SONGS;
     Album openAlbum;
 
@@ -456,6 +456,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         prefs.edit().putString("recent", b.toString()).apply();
     }
 
+    /** Every song, the newest added first. */
+    List<Song> addedSongs() {
+        List<Song> l = new ArrayList<>(all);
+        Collections.sort(l, (x, y) -> Long.compare(y.added, x.added));
+        return l;
+    }
+
     List<Song> recentSongs() {
         List<Song> out = new ArrayList<>();
         for (Long id : recent) { Song s = byId.get(id); if (s != null) out.add(s); }
@@ -464,7 +471,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     /** The list the bar's Play/Shuffle buttons use. */
     List<Song> barList() {
-        return mode == FAVS ? favSongs() : mode == RECENT ? recentSongs() : openAlbum == null ? new ArrayList<>() : songsOf(openAlbum);
+        return mode == FAVS ? favSongs() : mode == RECENT ? recentSongs() : mode == ADDED ? addedSongs() : openAlbum == null ? new ArrayList<>() : songsOf(openAlbum);
     }
 
     void saveAlbums() {
@@ -1934,8 +1941,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         String needle = query.toLowerCase(Locale.ROOT).trim();
         shown.clear();
         albumsShown.clear();
-        List<Song> src = mode == FAVS ? favSongs() : mode == RECENT ? recentSongs() : mode == ALBUM && openAlbum != null ? songsOf(openAlbum) : all;
-        if (mode == SONGS || mode == FAVS || mode == ALBUM || mode == RECENT) {
+        List<Song> src = mode == FAVS ? favSongs() : mode == RECENT ? recentSongs() : mode == ADDED ? addedSongs() : mode == ALBUM && openAlbum != null ? songsOf(openAlbum) : all;
+        if (mode == SONGS || mode == FAVS || mode == ALBUM || mode == RECENT || mode == ADDED) {
             for (Song s : src) if (matches(s, needle)) shown.add(s);
             if (mode == SONGS || (mode == ALBUM && openAlbum != null && !openAlbum.user && !openAlbum.smart)) sortSongs(shown);
         } else if (mode == ALBUMS) {
@@ -2056,7 +2063,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         else if (mode == FAVS && favs.isEmpty()) msg = "No favorites yet.\nTap the heart next to any song to add it here.";
         else if (mode == RECENT && recent.isEmpty()) msg = "Nothing played yet.\nSongs you play will show up here.";
         else if (mode == ALBUM && openAlbum != null && openAlbum.ids.isEmpty()) msg = "This album is empty.\nGo to Songs, long-press a song and choose \"Add to album\".";
-        else if ((mode == SONGS || mode == FAVS || mode == ALBUM || mode == RECENT) && shown.isEmpty()) msg = "No songs match your search.";
+        else if ((mode == SONGS || mode == FAVS || mode == ALBUM || mode == RECENT || mode == ADDED) && shown.isEmpty()) msg = "No songs match your search.";
         else if (mode == ALBUMS && albumsShown.isEmpty() && !query.isEmpty()) msg = "No albums match your search.";
         if (msg == null) { emptyView.setVisibility(View.GONE); return; }
         emptyView.setText(msg);
@@ -2321,7 +2328,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (npOpen) { closeNowPlaying(); return; }
         if (mode == GAME) { setMode(beforeGame); return; }
         if (mode == ALBUM) { setMode(ALBUMS); return; }
-        if (mode == RECENT) { setMode(SONGS); return; }
+        if (mode == RECENT || mode == ADDED) { setMode(SONGS); return; }
         moveTaskToBack(true);
     }
 
@@ -6789,7 +6796,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     void swipeTab(int dir) {
-        int cur = mode == ALBUM ? ALBUMS : mode == RECENT ? SONGS : mode;
+        int cur = mode == ALBUM ? ALBUMS : (mode == RECENT || mode == ADDED) ? SONGS : mode;
         if (cur < 0 || cur > 3) return;
         int next = cur + dir;
         if (next < 0) return;
@@ -7674,7 +7681,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     // ---------- the screen ----------
     void buildUi() {
-        int keepPos = listView != null && (mode == SONGS || mode == FAVS || mode == ALBUM || mode == RECENT || mode == ALBUMS)
+        int keepPos = listView != null && (mode == SONGS || mode == FAVS || mode == ALBUM || mode == RECENT || mode == ADDED || mode == ALBUMS)
                 ? listView.getFirstVisiblePosition() : 0;
         if (record != null) record.setSpinning(false);
         stopVideo();
@@ -7908,7 +7915,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     void updateNav() {
         if (nav == null) return;
-        int active = mode == ALBUM ? ALBUMS : (mode == GAME || mode == GAMES) ? -1 : mode == RECENT ? SONGS : mode; // no Games tab any more
+        int active = mode == ALBUM ? ALBUMS : (mode == GAME || mode == GAMES) ? -1 : (mode == RECENT || mode == ADDED) ? SONGS : mode; // no Games tab any more
         for (int i = 0; i < nav.getChildCount(); i++) {
             LinearLayout tab = (LinearLayout) nav.getChildAt(i);
             int col = i == active ? t.acc : t.mute;
@@ -7931,9 +7938,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         songAdapter = null;
         albumAdapter = null;
         search.setVisibility(m == GAMES || m == GAME ? View.GONE : View.VISIBLE);
-        search.setHint(m == ALBUMS ? "Search albums" : m == RECENT ? "Search recently played" : m == FAVS ? "Search favorites"
+        search.setHint(m == ALBUMS ? "Search albums" : m == RECENT ? "Search recently played" : m == ADDED ? "Search recently added" : m == FAVS ? "Search favorites"
                 : m == ALBUM ? "Search this album" : "Search songs, artists, albums");
-        if (m == SONGS || m == FAVS || m == ALBUM || m == RECENT) {
+        if (m == SONGS || m == FAVS || m == ALBUM || m == RECENT || m == ADDED) {
             listView = newGrid(grid && !reorder ? prefs.getInt("cols", 2) : 1);
             animateList(listView);
             songAdapter = new SongAdapter();
@@ -7948,7 +7955,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 LinearLayout wrap = new LinearLayout(this);
                 wrap.setOrientation(LinearLayout.VERTICAL);
                 boolean home = prefs.getBoolean("home_view", true);
-                LinearLayout tabs = choiceRow(new CharSequence[]{"Home", "All songs"}, () -> prefs.getBoolean("home_view", true) ? 0 : 1, i -> {
+                LinearLayout tabs = choiceRow(new CharSequence[]{"Home", "All songs", TextUtils.concat(icon(R.drawable.ic_auto, 1f), " New")},
+                        () -> prefs.getBoolean("home_view", true) ? 0 : 1, i -> {
+                    if (i == 2) { setMode(ADDED); return; } // the songs you added last, newest first
                     prefs.edit().putBoolean("home_view", i == 0).apply();
                     refreshList();
                 });
@@ -7995,17 +8004,17 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     void updateBar() {
         if (bar == null) return;
         bar.removeAllViews();
-        if (mode != ALBUM && mode != FAVS && mode != RECENT) { bar.setVisibility(View.GONE); return; }
+        if (mode != ALBUM && mode != FAVS && mode != RECENT && mode != ADDED) { bar.setVisibility(View.GONE); return; }
         bar.setVisibility(View.VISIBLE);
-        if (mode == ALBUM || mode == RECENT) {
+        if (mode == ALBUM || mode == RECENT || mode == ADDED) {
             TextView back = label("‹", t.ink, 30, false);
             back.setPadding(dp(4), 0, dp(12), dp(4));
-            back.setOnClickListener(v -> setMode(mode == RECENT ? SONGS : ALBUMS));
+            back.setOnClickListener(v -> setMode(mode == RECENT || mode == ADDED ? SONGS : ALBUMS));
             bar.addView(back);
         }
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
-        String name = mode == FAVS ? "Favorites" : mode == RECENT ? "Recently played" : openAlbum == null ? "" : openAlbum.name;
+        String name = mode == FAVS ? "Favorites" : mode == RECENT ? "Recently played" : mode == ADDED ? "Recently added" : openAlbum == null ? "" : openAlbum.name;
         int count = barList().size();
         TextView n = label(name, t.ink, 18, true);
         n.setSingleLine(true);
@@ -8351,7 +8360,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             showArt(s, iv, px);
             title.setText(isCur && isPlaying() ? TextUtils.concat(icon(R.drawable.ic_music, 1.0f), " ", s.title) : s.title);
             title.setTextColor(isCur ? t.acc : t.ink);
-            artist.setText(s.artist);
+            if (mode == ADDED && s.added > 0)
+                artist.setText(s.artist + "  ·  added " + android.text.format.DateUtils.getRelativeTimeSpanString(s.added * 1000, System.currentTimeMillis(), android.text.format.DateUtils.DAY_IN_MILLIS));
+            else artist.setText(s.artist);
             boolean f = favs.contains(s.id);
             h.setText(ic(f ? R.drawable.n_heart_on : R.drawable.n_heart));
             h.setTextColor(f ? t.acc : t.mute);
