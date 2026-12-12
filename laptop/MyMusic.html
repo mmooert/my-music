@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>My Music</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=Press+Start+2P&family=Comic+Neue:wght@700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#1b1024;--card:#2a1a36;--ink:#fbeef3;--mute:#bfa3c4;--acc:#ff4f6d;--acc2:#ff8a5c;--line:rgba(255,255,255,.07)}
 *{box-sizing:border-box;min-width:0}
@@ -15,6 +15,35 @@ button,input{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .app{display:grid;grid-template-columns:230px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:100vh}
+#fx{position:fixed;inset:0;z-index:0;pointer-events:none}
+.app{position:relative;z-index:1}
+body[data-look="matrix"]{font-family:Consolas,"Courier New",monospace}
+body[data-look="cards"],body[data-look="gameboy"]{font-family:"Press Start 2P",monospace;font-size:11px;line-height:1.7}
+body[data-look="cards"] .head h1,body[data-look="gameboy"] .head h1{font-size:22px}
+body[data-look="comic"]{font-family:"Comic Neue","Comic Sans MS",cursive;font-weight:700}
+body[data-look="vinyl"]{font-family:Georgia,"Times New Roman",serif}
+body[data-look="cassette"]{font-family:"Arial Narrow","Roboto Condensed",Sora,sans-serif;font-weight:600}
+/* songs look different in each theme */
+body[data-look="cards"] .card{background:#FDFBF5;color:#1A1A2E;border:1px solid #D6D3CC;box-shadow:2px 3px 0 rgba(0,0,0,.35);position:relative;padding:26px 10px}
+body[data-look="cards"] .card .a{color:#6B6B80}
+body[data-look="cards"] .card.cur{box-shadow:0 0 0 3px #FFC107}
+body[data-look="cards"] .card[data-rk]::before,body[data-look="cards"] .card[data-rk]::after{content:attr(data-rk) " " attr(data-st);position:absolute;font-size:10px;color:#1A1A2E}
+body[data-look="cards"] .card.red::before,body[data-look="cards"] .card.red::after{color:#E53935}
+body[data-look="cards"] .card::before{top:7px;left:9px}
+body[data-look="cards"] .card::after{bottom:7px;right:9px;transform:rotate(180deg)}
+body[data-look="matrix"] .card,body[data-look="matrix"] .row{background:rgba(0,0,0,.85);border:1px solid color-mix(in srgb,var(--acc) 55%,transparent);border-radius:2px}
+body[data-look="matrix"] .card.cur,body[data-look="matrix"] .row.cur{border-color:var(--acc);box-shadow:0 0 12px color-mix(in srgb,var(--acc) 50%,transparent)}
+body[data-look="cassette"] .card{background:radial-gradient(circle at 8px 8px,#6B5D52 2px,transparent 3px),radial-gradient(circle at calc(100% - 8px) 8px,#6B5D52 2px,transparent 3px),linear-gradient(#FF6B35,#FF6B35) 12px 6px/calc(100% - 24px) 4px no-repeat,linear-gradient(#F7C548,#F7C548) 12px 10px/calc(100% - 24px) 4px no-repeat,linear-gradient(#2EC4B6,#2EC4B6) 12px 14px/calc(100% - 24px) 4px no-repeat,#2A2420;padding-top:24px;border-radius:10px}
+body[data-look="cassette"] .row{border-left:6px solid #FF6B35;background:#2A2420}
+body[data-look="vinyl"] .cards{row-gap:72px;padding-top:64px}
+body[data-look="vinyl"] .card{position:relative;overflow:visible;transform:none!important}
+body[data-look="vinyl"] .card::after{content:"";position:absolute;z-index:-1;top:-62px;right:12px;width:62%;aspect-ratio:1;border-radius:50%;box-shadow:0 2px 10px rgba(0,0,0,.6);background:radial-gradient(circle,#111 0 4%,var(--acc) 5% 27%,#1a1a1a 28% 30%,#2c2c2c 31% 34%,#222 35% 52%,#333 53% 54%,#222 55% 75%,#383838 76% 77%,#1e1e1e 78%)}
+body[data-look="gameboy"] .card{background:repeating-linear-gradient(#3A4A2E 0 2px,#4A5A3A 2px 5px) top/100% 18px no-repeat,#4A5A3A;padding-top:24px;border-radius:2px;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,0 100%)}
+body[data-look="gameboy"] .card .art{border-radius:0;outline:6px solid #0F380F}
+body[data-look="gameboy"] .card.cur{background:#8BAC0F}
+body[data-look="comic"] .card,body[data-look="comic"] .row{background:#fff;border:3px solid #111;box-shadow:4px 4px 0 #111;border-radius:6px}
+body[data-look="comic"] .card.cur,body[data-look="comic"] .row.cur{background:#FFF176}
+body[data-look="matrix"] .card,body[data-look="gameboy"] .card,body[data-look="comic"] .card{border-radius:3px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 /* sidebar */
@@ -155,12 +184,14 @@ canvas.snake{display:block;width:min(520px,100%,calc(100vh - 330px));aspect-rati
 </style>
 </head>
 <body>
+<canvas id="fx"></canvas>
 <div class="app" id="app">
   <aside class="side">
     <div class="brand"><div class="logo"></div><b>My Music</b></div>
     <button class="nav" data-m="songs"><span class="i">♪</span>Songs</button>
     <button class="nav" data-m="albums"><span class="i">▦</span>Albums</button>
     <button class="nav" data-m="favs"><span class="i">♥</span>Favorites</button>
+    <button class="nav" data-m="added"><span class="i">✦</span>Recently added</button>
     <button class="nav" data-m="games"><span class="i">✦</span>Games</button>
     <div class="sp"></div>
     <small id="folderName"></small>
@@ -173,7 +204,7 @@ canvas.snake{display:block;width:min(520px,100%,calc(100vh - 330px));aspect-rati
     <div class="head" id="head">
       <div class="greet" id="greet"></div>
       <div class="headrow">
-        <h1>My Music</h1>
+        <h1 id="h1">Songs</h1>
         <input class="search" id="search" type="search" placeholder="Search songs, artists, albums" aria-label="Search">
       </div>
       <div class="count" id="count"></div>
@@ -200,7 +231,7 @@ canvas.snake{display:block;width:min(520px,100%,calc(100vh - 330px));aspect-rati
       </div>
       <div class="seek"><span id="cur">0:00</span><input type="range" id="bar" min="0" max="1000" value="0" aria-label="Position"><span id="dur">0:00</span></div>
     </div>
-    <div class="right"><span>🔊</span><input type="range" id="vol" min="0" max="1" step="0.01" value="1" aria-label="Volume"></div>
+    <div class="right"><button class="cb" id="sleepBtn" title="Sleep timer" style="font-size:15px;width:auto;padding:0 10px">☾ <span id="sleepTxt">Off</span></button><span>🔊</span><input type="range" id="vol" min="0" max="1" step="0.01" value="1" aria-label="Volume"></div>
   </footer>
 </div>
 <input type="file" id="dirInput" webkitdirectory multiple hidden>
@@ -216,24 +247,106 @@ const store = {
 };
 
 // ---------- themes ----------
-const THEMES = [
-  ['Sunset', '#1B1024', '#2A1A36', '#FBEEF3', '#BFA3C4', '#FF4F6D', '#FF8A5C', 0],
-  ['Midnight green', '#0F1412', '#1C2420', '#EEF6F1', '#93A89C', '#2ED47A', '#9BE15D', 0],
-  ['Ocean', '#0B1A2C', '#142A44', '#EAF4FF', '#8EA9C6', '#2F9BFF', '#3FE0D0', 0],
-  ['Purple haze', '#140F26', '#221A3D', '#F1ECFF', '#A89CC9', '#9B6BFF', '#E46BFF', 0],
-  ['Gold', '#151311', '#25211C', '#FFF6E6', '#B8A88E', '#F5B700', '#FF7A00', 0],
-  ['Candy (light)', '#FFF4F7', '#FFFFFF', '#2A1230', '#8A6C8C', '#FF4F8B', '#FF9A5C', 1],
-  ['Mint (light)', '#F1FBF6', '#FFFFFF', '#10261C', '#5F7D6E', '#0FA968', '#33C4C4', 1],
-  ['Paper (light)', '#F6F4EF', '#FFFFFF', '#1C1B19', '#77736B', '#1C1B19', '#5A5650', 1],
+const THEMES = [ // name, bg, card, ink, mute, acc, acc2, light, look (the same themes as the phone)
+  ['Dark', '#000000', '#141414', '#FFFFFF', '#9A9A9A', '#3A3A3A', '#5C5C5C', 0, 'plain'],
+  ['White', '#FFFFFF', '#F2F2F2', '#111111', '#6B6B6B', '#2B2B2B', '#555555', 1, 'plain'],
+  ['Matrix', '#020A03', '#06160A', '#B9FFC9', '#4CC266', '#00FF41', '#00B32C', 0, 'matrix'],
+  ['Wild cards', '#16193A', '#242958', '#FFFFFF', '#A9B3D9', '#FE5F55', '#2E9BFF', 0, 'cards'],
+  ['Cassette', '#1E1813', '#2A2420', '#F6E7C8', '#BFA98A', '#FF6B35', '#F7C548', 0, 'cassette'],
+  ['Vinyl', '#101010', '#1C1C1C', '#FFFFFF', '#A0A0A0', '#E63946', '#F1C40F', 0, 'vinyl'],
+  ['Game Boy', '#0F380F', '#306230', '#C4DE4A', '#8BAC0F', '#8BAC0F', '#9BBC0F', 0, 'gameboy'],
+  ['Comic', '#FFF8E7', '#FFFFFF', '#111111', '#555555', '#E63946', '#1D7BFF', 1, 'comic'],
 ];
-let theme = Math.min(store.get('theme', 0), THEMES.length - 1);
+let theme = Math.max(0, THEMES.findIndex(t => t[0] === store.get('themeName', 'Dark'))); // old themes are gone: Dark
 function applyTheme() {
   const t = THEMES[theme], r = document.documentElement.style;
   r.setProperty('--bg', t[1]); r.setProperty('--card', t[2]); r.setProperty('--ink', t[3]);
   r.setProperty('--mute', t[4]); r.setProperty('--acc', t[5]); r.setProperty('--acc2', t[6]);
   r.setProperty('--line', t[7] ? 'rgba(0,0,0,.06)' : 'rgba(255,255,255,.07)');
   document.documentElement.style.colorScheme = t[7] ? 'light' : 'dark';
+  document.body.dataset.look = t[8];
+  setTimeout(startFx); // after the page has loaded the drawing code
 }
+
+// ---------- theme backgrounds: Matrix rain and floating cards move; the others are still pictures ----------
+let fxRaf = 0, fxLast = 0;
+const fxCv = () => document.getElementById('fx');
+function startFx() {
+  cancelAnimationFrame(fxRaf); fxRaf = 0;
+  const cv = fxCv(); if (!cv) return;
+  const dpr = Math.min(2, devicePixelRatio || 1), w = innerWidth, h = innerHeight;
+  cv.width = w * dpr; cv.height = h * dpr; cv.style.width = w + 'px'; cv.style.height = h + 'px';
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+  const t = THEMES[theme], look = t[8];
+  const moving = (look === 'matrix' || look === 'cards') && store.get('fx', true) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const drawStill = still[look];
+  if (drawStill) { drawStill(c, w, h, t); return; }
+  if (look !== 'matrix' && look !== 'cards') return;
+  const cols = Math.ceil(w / 16), drops = Array.from({ length: cols }, () => Math.random() * h / 16);
+  const cards = Array.from({ length: 9 }, (_, i) => ({ x: Math.random(), y: Math.random(), s: .4 + Math.random() * .6, r: Math.random() * 6 }));
+  let tt = 0;
+  const frame = now => {
+    fxRaf = requestAnimationFrame(frame);
+    if (document.hidden || now - fxLast < 50) return; // about 20 frames a second, nothing when hidden
+    fxLast = now; tt += .05;
+    if (look === 'matrix') {
+      c.fillStyle = 'rgba(2,10,3,.12)'; c.fillRect(0, 0, w, h);
+      c.font = '15px Consolas,monospace'; c.fillStyle = t[5];
+      for (let i = 0; i < cols; i++) {
+        c.globalAlpha = .55; c.fillText(Math.random() < .5 ? '0' : '1', i * 16, drops[i] * 16); c.globalAlpha = 1;
+        if (drops[i] * 16 > h && Math.random() > .975) drops[i] = 0; drops[i] += .5;
+      }
+    } else {
+      c.clearRect(0, 0, w, h);
+      cards.forEach((k, i) => {
+        const cw = 40 + k.s * 26, ch = cw * 1.4, x = k.x * w + Math.sin(tt * .4 + k.r) * 18, y = (1.2 - ((k.y + tt * .02 * k.s) % 1.2)) * (h + ch) - ch / 2;
+        c.save(); c.translate(x, y); c.rotate(Math.sin(tt * .5 + k.r) * .3); c.globalAlpha = .85;
+        c.fillStyle = '#fff'; c.beginPath(); c.roundRect(-cw / 2, -ch / 2, cw, ch, 5); c.fill();
+        c.fillStyle = i % 2 ? '#E53935' : '#1A1A2E'; c.font = (cw * .55) + 'px serif'; c.textAlign = 'center'; c.fillText('♠♥♣♦'[i % 4], 0, cw * .2);
+        c.restore();
+      });
+    }
+    if (!moving) cancelAnimationFrame(fxRaf); // moving backgrounds off: one still frame
+  };
+  fxRaf = requestAnimationFrame(frame);
+}
+addEventListener('resize', () => startFx());
+const still = {
+  cassette(c, w, h) {
+    const band = ['#FF6B35', '#F7C548', '#2EC4B6', '#E71D36'];
+    c.save(); c.translate(0, h); c.rotate(-.42);
+    band.forEach((b, k) => { c.globalAlpha = .22; c.fillStyle = b; c.fillRect(-w, -h * .28 + k * 18, w * 3, 18); });
+    c.restore(); c.globalAlpha = .08; c.strokeStyle = '#F6E7C8';
+    [w * .62, w * .9].forEach(x => { c.lineWidth = 3; c.beginPath(); c.arc(x, h * .17, 40, 0, 7); c.stroke(); c.lineWidth = 11; c.beginPath(); c.arc(x, h * .17, 22, 0, 7); c.stroke(); });
+    c.globalAlpha = 1;
+  },
+  vinyl(c, w, h, t) {
+    const x = w * .95, y = h * .88, r = Math.max(w, h) * .5;
+    c.fillStyle = '#070707'; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+    c.lineWidth = 1;
+    for (let g = r * .38; g < r; g += 5) { c.strokeStyle = 'rgba(255,255,255,' + (g % 15 < 5 ? .06 : .03) + ')'; c.beginPath(); c.arc(x, y, g, 0, 7); c.stroke(); }
+    c.globalAlpha = .7; c.fillStyle = t[5]; c.beginPath(); c.arc(x, y, r * .3, 0, 7); c.fill(); c.globalAlpha = 1;
+    c.fillStyle = '#070707'; c.beginPath(); c.arc(x, y, 6, 0, 7); c.fill();
+  },
+  gameboy(c, w, h) {
+    c.fillStyle = 'rgba(0,0,0,.10)';
+    for (let y = 0; y < h; y += 5) c.fillRect(0, y, w, .6);
+    for (let x = 0; x < w; x += 5) c.fillRect(x, 0, .6, h);
+    c.strokeStyle = 'rgba(0,0,0,.25)'; c.lineWidth = 28; c.strokeRect(0, 0, w, h);
+  },
+  comic(c, w, h, t) {
+    const g = 14, m = Math.hypot(w, h) * .55;
+    for (let y = g / 2; y < h; y += g) for (let x = g / 2; x < w; x += g) {
+      const k1 = Math.max(0, 1 - Math.hypot(x, y) / m), k2 = Math.max(0, 1 - Math.hypot(w - x, h - y) / m);
+      if (k1) { c.fillStyle = t[5] + '2E'; c.beginPath(); c.arc(x, y, k1 * g * .42, 0, 7); c.fill(); }
+      if (k2) { c.fillStyle = t[6] + '2E'; c.beginPath(); c.arc(x, y, k2 * g * .42, 0, 7); c.fill(); }
+    }
+    const bx = w * .85, by = h * .14, R = 56; c.beginPath();
+    for (let k = 0; k < 24; k++) { const a = k * Math.PI / 12, rr = k % 2 ? R * .62 : R; c.lineTo(bx + Math.cos(a) * rr, by + Math.sin(a) * rr); }
+    c.closePath(); c.fillStyle = 'rgba(255,225,77,.55)'; c.fill();
+    c.fillStyle = 'rgba(17,17,17,.5)'; c.font = 'bold 24px "Comic Neue",cursive'; c.textAlign = 'center'; c.fillText('POW!', bx, by + 8);
+  },
+};
 applyTheme();
 
 // ---------- state ----------
@@ -330,7 +443,7 @@ async function scan(entries, label) {
       const tg = /\.mp3$/i.test(en.path) ? await readTags(file) : {};
       out[k] = {
         id: en.path, folder: en.folder, file,
-        title: tg.TIT2 || cleanName(file.name), artist: tg.TPE1 || 'Unknown artist', apic: tg.apic || null, cover: null
+        title: tg.TIT2 || cleanName(file.name), artist: tg.TPE1 || 'Unknown artist', apic: tg.apic || null, cover: null, added: file.lastModified || 0
       };
       if (++done % 25 === 0) showScanning(done, entries.length);
     }
@@ -393,6 +506,12 @@ const cur = () => (qi >= 0 && qi < queue.length ? queue[qi] : null);
 const favList = () => [...favs].reverse().map(id => byId.get(id)).filter(Boolean);
 const songsOf = a => a.ids.map(id => byId.get(id)).filter(Boolean);
 const match = (s, n) => !n || s.title.toLowerCase().includes(n) || s.artist.toLowerCase().includes(n) || s.folder.toLowerCase().includes(n);
+/** "· added 3 days ago", only in Recently added. */
+function addedTxt(s) {
+  if (mode !== 'added' || !s.added) return '';
+  const d = Math.floor((Date.now() - s.added) / 86400000);
+  return ' · added ' + (d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 31 ? d + ' days ago' : new Date(s.added).toLocaleDateString());
+}
 function greeting() { const h = new Date().getHours(); return h < 5 ? 'Late night vibes' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
 function saveAlbums() { store.set('albums', albums); }
 function saveFavs() { store.set('favs', [...favs]); }
@@ -402,21 +521,23 @@ let shown = [];
 function render() {
   if (gameStop && mode !== 'game') { gameStop(); gameStop = null; }
   document.querySelectorAll('.nav').forEach(b => b.classList.toggle('on', b.dataset.m === (mode === 'album' ? 'albums' : mode === 'game' ? 'games' : mode)));
-  $('greet').textContent = greeting();
+  if (!document.body.dataset.look) applyTheme();
+  $('greet').textContent = '';
+  $('h1').textContent = { songs: 'Songs', albums: 'Albums', favs: 'Favorites', added: 'Recently added', games: 'Games', game: 'Games', album: openAlbum ? openAlbum.name : 'Album' }[mode] || 'My Music';
   $('layoutBtn').textContent = grid ? '☰ List view' : '▦ Grid view';
   $('search').style.visibility = mode === 'games' || mode === 'game' || !songs.length ? 'hidden' : 'visible';
-  $('search').placeholder = mode === 'albums' ? 'Search albums' : mode === 'favs' ? 'Search favorites' : mode === 'album' ? 'Search this album' : 'Search songs, artists, albums';
+  $('search').placeholder = mode === 'albums' ? 'Search albums' : mode === 'added' ? 'Search recently added' : mode === 'favs' ? 'Search favorites' : mode === 'album' ? 'Search this album' : 'Search songs, artists, albums';
   $('count').textContent = songs.length ? `${songs.length} songs · ${favs.size} ♥ · ${albums.length + folders.length} albums` : '';
   const body = $('body');
   if (scanning) return;
   if (!songs.length) { body.innerHTML = welcomeHTML(); bindWelcome(); return; }
   const n = query.trim().toLowerCase();
-  if (mode === 'songs' || mode === 'favs' || mode === 'album') {
-    const src = mode === 'favs' ? favList() : mode === 'album' ? songsOf(openAlbum) : songs;
+  if (mode === 'songs' || mode === 'favs' || mode === 'album' || mode === 'added') {
+    const src = mode === 'favs' ? favList() : mode === 'album' ? songsOf(openAlbum) : mode === 'added' ? [...songs].sort((a, b) => b.added - a.added) : songs;
     shown = src.filter(s => match(s, n));
     let html = '';
     if (mode !== 'songs') {
-      const nm = mode === 'favs' ? 'Favorites' : openAlbum.name;
+      const nm = mode === 'favs' ? 'Favorites' : mode === 'added' ? 'Recently added' : openAlbum.name;
       html += `<div class="bar">${mode === 'album' ? '<button class="back" id="back" aria-label="Back">‹</button>' : ''}
         <div style="flex:1;min-width:0"><h2>${esc(nm)}</h2><div class="a">${src.length} song${src.length === 1 ? '' : 's'}${mode === 'album' && openAlbum.folder ? ' · folder' : ''}</div></div>
         <button class="pill" id="shufAll">⤮ Shuffle</button><button class="pill fill" id="playAll">▶ Play</button>
@@ -426,19 +547,20 @@ function render() {
       html += `<div class="empty">${mode === 'favs' && !favs.size ? 'No favorites yet.\nClick the ♡ next to any song to add it here.' :
         mode === 'album' && !openAlbum.ids.length ? 'This album is empty.\nRight-click any song and choose "Add to album".' : 'No songs match your search.'}</div>`;
     } else if (grid) {
-      html += '<div class="cards">' + shown.map((s, i) => `<div class="card ${s === cur() ? 'cur' : ''}" data-i="${i}">${art(s)}
-        <div class="line"><div><div class="t">${s === cur() && !au.paused ? '♪ ' : ''}${esc(s.title)}</div><div class="a">${esc(s.artist)}</div></div>
-        <button class="heart ${favs.has(s.id) ? 'on' : ''}" data-f="${i}" aria-label="Favorite">${favs.has(s.id) ? '♥' : '♡'}</button></div></div>`).join('') + '</div>';
+      html += '<div class="cards">' + shown.map((s, i) => { const k = hue(s.id) % 52;
+        return `<div class="card ${s === cur() ? 'cur' : ''} ${k >= 13 && k < 26 || k >= 39 ? 'red' : ''}" data-i="${i}" data-rk="${'A23456789TJQK'[k % 13].replace('T', '10')}" data-st="${'♠♥♣♦'[Math.floor(k / 13)]}">${art(s)}
+        <div class="line"><div><div class="t">${s === cur() && !au.paused ? '♪ ' : ''}${esc(s.title)}</div><div class="a">${esc(s.artist)}${addedTxt(s)}</div></div>
+        <button class="heart ${favs.has(s.id) ? 'on' : ''}" data-f="${i}" aria-label="Favorite">${favs.has(s.id) ? '♥' : '♡'}</button></div></div>`; }).join('') + '</div>';
     } else {
       html += '<div class="rows">' + shown.map((s, i) => `<div class="row ${s === cur() ? 'cur' : ''}" data-i="${i}">${art(s)}
-        <div style="min-width:0"><div class="t">${s === cur() && !au.paused ? '♪ ' : ''}${esc(s.title)}</div><div class="a">${esc(s.artist)}</div></div>
+        <div style="min-width:0"><div class="t">${s === cur() && !au.paused ? '♪ ' : ''}${esc(s.title)}</div><div class="a">${esc(s.artist)}${addedTxt(s)}</div></div>
         <div class="a folder">${esc(s.folder)}</div>
         <button class="heart ${favs.has(s.id) ? 'on' : ''}" data-f="${i}" aria-label="Favorite">${favs.has(s.id) ? '♥' : '♡'}</button></div>`).join('') + '</div>';
     }
     body.innerHTML = html;
     if ($('back')) $('back').onclick = () => { mode = 'albums'; render(); };
-    if ($('playAll')) $('playAll').onclick = () => { const l = mode === 'favs' ? favList() : songsOf(openAlbum); if (l.length) playList(l, 0); };
-    if ($('shufAll')) $('shufAll').onclick = () => { const l = mode === 'favs' ? favList() : songsOf(openAlbum); if (l.length) { setShuffle(true); playList(l, Math.floor(Math.random() * l.length)); } };
+    if ($('playAll')) $('playAll').onclick = () => { const l = shown; if (l.length) playList(l, 0); };
+    if ($('shufAll')) $('shufAll').onclick = () => { const l = shown; if (l.length) { setShuffle(true); playList(l, Math.floor(Math.random() * l.length)); } };
     if ($('albMore')) $('albMore').onclick = e => albumMenu(openAlbum, e);
   } else if (mode === 'albums') {
     const list = [...albums.map(a => ({ ...a, own: a })), ...folders].filter(a => !n || a.name.toLowerCase().includes(n));
@@ -577,9 +699,10 @@ function toggleFav(s) {
   saveFavs(); render();
 }
 $('themeBtn').onclick = () => {
-  dialog('<h3>Choose a look</h3><p>Pick the colours you like best.</p>' + THEMES.map((t, i) =>
+  dialog('<h3>Choose a look</h3><p>Each theme changes the background, the songs and the letters.</p><label style="display:block;margin:0 0 10px"><input type="checkbox" id="mvbg" ' + (store.get('fx', true) ? 'checked' : '') + '> Moving backgrounds (Matrix rain, floating cards)</label>' + THEMES.map((t, i) =>
     `<button class="opt ${i === theme ? 'on' : ''}" data-t="${i}"><span class="sw" style="background:${t[1]}"><i style="background:linear-gradient(135deg,${t[6]},${t[5]})"></i></span>${esc(t[0])}${i === theme ? ' ✓' : ''}</button>`).join(''), v => {
-    v.onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; theme = +b.dataset.t; store.set('theme', theme); applyTheme(); v.remove(); render(); };
+    const mv = v.querySelector('#mvbg'); if (mv) mv.onchange = () => { store.set('fx', mv.checked); startFx(); };
+    v.onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; theme = +b.dataset.t; store.set('themeName', THEMES[theme][0]); applyTheme(); v.remove(); render(); };
   });
 };
 
@@ -612,8 +735,7 @@ function next() {
   else qi = (qi + 1) % queue.length;
   load(true);
 }
-function prev() {
-  if (au.currentTime > 3) { au.currentTime = 0; return; }
+function prev() { // one click always goes to the song before
   if (!queue.length) return;
   qi = (qi - 1 + queue.length) % queue.length; load(true);
 }
@@ -671,8 +793,6 @@ function gamesHTML() {
   const best = k => store.get('best_' + k, null);
   const g = [
     ['guess', '♪', 'Guess the Song', 'Hear a 10-second clip of one of your songs and pick the right title.', best('guess') != null ? 'Best: ' + best('guess') + ' / 10' : ''],
-    ['snake', '〰', 'Snake', 'Arrow keys or WASD to steer. Eat the dots, don’t hit yourself.', best('snake') != null ? 'Best: ' + best('snake') : ''],
-    ['memory', '▣', 'Memory Match', 'Flip the cards and find all 8 pairs in as few moves as you can.', best('memory') != null ? 'Best: ' + best('memory') + ' moves' : ''],
   ];
   return '<div class="bar"><h2>Mini games</h2></div><div class="games">' + g.map(x =>
     `<button class="game" data-g="${x[0]}"><span class="ic">${x[1]}</span><span><b>${x[2]}</b><span>${x[3]}</span>${x[4] ? `<em>${x[4]}</em>` : ''}</span></button>`).join('') + '</div>';
@@ -685,7 +805,7 @@ function openGame(k) {
   body.innerHTML = `<div class="play"><div class="gtop"><button class="pill" id="gback">‹ Games</button><span class="sc" id="gsc"></span></div><div id="gbox"></div></div>`;
   $('gback').onclick = () => { mode = 'games'; render(); };
   const box = $('gbox'), sc = $('gsc');
-  if (k === 'guess') guessGame(box, sc); else if (k === 'snake') snakeGame(box, sc); else memoryGame(box, sc);
+  guessGame(box, sc);
 }
 function guessGame(box, sc) {
   if (songs.length < 4) { box.innerHTML = '<div class="empty">You need at least 4 songs to play this one.</div>'; return; }
@@ -732,94 +852,6 @@ function guessGame(box, sc) {
   }
   roundStart();
 }
-function snakeGame(box, sc) {
-  box.innerHTML = `<h2 style="margin:6px 0">Snake</h2><div class="hint" id="sinfo">Press an arrow key (or swipe) to start.</div><canvas class="snake" id="cv" width="600" height="600"></canvas>`;
-  const cv = $('cv'), cx = cv.getContext('2d'), N = 20, S = 600 / N;
-  const css = getComputedStyle(document.documentElement);
-  const C = { bg: css.getPropertyValue('--card'), acc: css.getPropertyValue('--acc'), acc2: css.getPropertyValue('--acc2'), ink: css.getPropertyValue('--ink') };
-  let body = [[6, 10], [5, 10], [4, 10]], dir = [1, 0], nd = [1, 0], food = [14, 10], score = 0, running = false, over = false, t = null;
-  sc.textContent = 'Best ' + (store.get('best_snake', 0) || 0);
-  function place() { do food = [Math.floor(Math.random() * N), Math.floor(Math.random() * N)]; while (body.some(b => b[0] === food[0] && b[1] === food[1])); }
-  function draw() {
-    cx.fillStyle = C.bg; cx.fillRect(0, 0, 600, 600);
-    cx.fillStyle = 'rgba(127,127,127,.08)';
-    for (let x = 0; x < N; x++) for (let y = 0; y < N; y++) if ((x + y) % 2) cx.fillRect(x * S, y * S, S, S);
-    cx.fillStyle = '#FFD54F'; cx.beginPath(); cx.arc(food[0] * S + S / 2, food[1] * S + S / 2, S * .38, 0, 7); cx.fill();
-    body.forEach((b, i) => { cx.fillStyle = i ? C.acc2 : C.acc; cx.beginPath(); cx.roundRect(b[0] * S + 1, b[1] * S + 1, S - 2, S - 2, 7); cx.fill(); });
-    if (!running) {
-      cx.fillStyle = 'rgba(0,0,0,.5)'; cx.fillRect(0, 0, 600, 600);
-      cx.fillStyle = '#fff'; cx.textAlign = 'center'; cx.font = '700 40px Sora, sans-serif';
-      cx.fillText(over ? 'Game over: ' + score : 'Ready?', 300, 285);
-      cx.font = '20px Sora, sans-serif'; cx.fillText(over ? 'Press an arrow key to play again' : 'Press an arrow key to start', 300, 330);
-    }
-  }
-  function step() {
-    dir = nd;
-    const h = [body[0][0] + dir[0], body[0][1] + dir[1]];
-    if (h[0] < 0 || h[1] < 0 || h[0] >= N || h[1] >= N || body.some(b => b[0] === h[0] && b[1] === h[1])) {
-      running = false; over = true; saveBest('snake', score, false);
-      $('sinfo').textContent = 'Best: ' + store.get('best_snake', score); draw(); return;
-    }
-    body.unshift(h);
-    if (h[0] === food[0] && h[1] === food[1]) { score++; sc.textContent = 'Score ' + score; place(); } else body.pop();
-    draw();
-    t = setTimeout(step, Math.max(60, 140 - score * 3));
-  }
-  function turn(x, y) {
-    if (!running) {
-      if (over) { body = [[6, 10], [5, 10], [4, 10]]; dir = nd = [1, 0]; score = 0; over = false; place(); sc.textContent = 'Score 0'; }
-      running = true; $('sinfo').textContent = 'Arrow keys or WASD to steer.'; t = setTimeout(step, 140);
-    }
-    if (x === -dir[0] && y === -dir[1]) return;
-    nd = [x, y];
-  }
-  const key = e => {
-    const m = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0], W: [0, -1], S: [0, 1], A: [-1, 0], D: [1, 0] }[e.key];
-    if (m) { e.preventDefault(); turn(m[0], m[1]); }
-  };
-  document.addEventListener('keydown', key);
-  let sx = 0, sy = 0;
-  cv.addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; });
-  cv.addEventListener('pointerup', e => {
-    const dx = e.clientX - sx, dy = e.clientY - sy;
-    if (Math.abs(dx) < 15 && Math.abs(dy) < 15) { turn(dir[0], dir[1]); return; }
-    Math.abs(dx) > Math.abs(dy) ? turn(dx > 0 ? 1 : -1, 0) : turn(0, dy > 0 ? 1 : -1);
-  });
-  gameStop = () => { clearTimeout(t); document.removeEventListener('keydown', key); };
-  draw();
-}
-function memoryGame(box, sc) {
-  const SYM = ['♪', '♫', '★', '♥', '☀', '☂', '⚡', '✿'];
-  const COL = ['var(--acc)', 'var(--acc2)', '#2F9BFF', '#2ED47A', '#F5B700', '#9B6BFF', '#E46BFF', '#3FE0D0'];
-  let deck, first, moves, pairs, busy, timer = null;
-  box.innerHTML = `<h2 style="margin:6px 0">Memory Match</h2><div class="hint" id="minfo">Find all 8 pairs.</div><div class="mem" id="mem"></div><button class="pill fill" id="magain" style="display:none;width:100%;height:48px">Play again</button>`;
-  function deal() {
-    deck = [...Array(8).keys(), ...Array(8).keys()].sort(() => Math.random() - 0.5);
-    first = -1; moves = 0; pairs = 0; busy = false;
-    sc.textContent = 'Moves 0'; $('minfo').textContent = 'Find all 8 pairs.'; $('magain').style.display = 'none';
-    $('mem').innerHTML = deck.map((_, i) => `<button data-c="${i}" aria-label="Card"></button>`).join('');
-  }
-  $('mem').onclick = e => {
-    const b = e.target.closest('[data-c]'); if (!b || busy) return;
-    const i = +b.dataset.c;
-    if (b.classList.contains('done') || i === first) return;
-    b.textContent = SYM[deck[i]]; b.style.background = COL[deck[i]]; b.classList.add('up');
-    if (first < 0) { first = i; return; }
-    moves++; sc.textContent = 'Moves ' + moves;
-    const a = $('mem').children[first];
-    if (deck[first] === deck[i]) {
-      a.classList.add('done'); b.classList.add('done'); first = -1;
-      if (++pairs === 8) { saveBest('memory', moves, true); $('minfo').textContent = `You found them all in ${moves} moves! Best: ${store.get('best_memory', moves)}`; $('magain').style.display = 'block'; }
-    } else {
-      busy = true;
-      timer = setTimeout(() => { for (const c of [a, b]) { c.textContent = ''; c.style.background = ''; c.classList.remove('up'); } first = -1; busy = false; }, 700);
-    }
-  };
-  $('magain').onclick = deal;
-  gameStop = () => clearTimeout(timer);
-  deal();
-}
-
 // ---------- start ----------
 (async () => {
   render();

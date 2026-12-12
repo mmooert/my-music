@@ -2,7 +2,6 @@ name: Build app
 on:
   push:
     branches: [main]
-    paths-ignore: ['laptop/**']
   workflow_dispatch:
 permissions:
   contents: write
@@ -52,7 +51,8 @@ jobs:
           gh release delete latest --yes --cleanup-tag || true
           VC=$(grep -oP 'versionCode \K[0-9]+' app/build.gradle)
           VN=$(grep -oP 'versionName "\K[^"]+' app/build.gradle)
-          FILES="MyMusic.apk changelog.txt"; if [ -f MyMusic-Motorola.apk ]; then FILES="$FILES MyMusic-Motorola.apk"; fi
+          (cd laptop && zip -q -r ../MyMusic-laptop.zip "MyMusic.html" "Open My Music.bat")
+          FILES="MyMusic.apk changelog.txt MyMusic-laptop.zip"; if [ -f MyMusic-Motorola.apk ]; then FILES="$FILES MyMusic-Motorola.apk"; fi
           NEWS=$(cat app/src/main/assets/whats_new.txt)
           gh release create latest $FILES --title "My Music $VN" --notes "Tap MyMusic.apk below to download the app (MyMusic-Motorola.apk for the Motorola).
 
