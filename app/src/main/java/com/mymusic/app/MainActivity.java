@@ -178,7 +178,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     final LinkedHashSet<Long> favs = new LinkedHashSet<>();
     final List<Long> recent = new ArrayList<>();
 
-    static final int SONGS = 0, ALBUMS = 1, FAVS = 2, GAMES = 3, ALBUM = 4, GAME = 5, RECENT = 6, ADDED = 7;
+    static final int SONGS = 0, ALBUMS = 1, FAVS = 2, GAMES = 3, ALBUM = 4, GAME = 5, RECENT = 6, ADDED = 7, CONVERT = 8;
     int mode = SONGS;
     Album openAlbum;
 
@@ -2329,6 +2329,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         if (mode == GAME) { setMode(beforeGame); return; }
         if (mode == ALBUM) { setMode(ALBUMS); return; }
         if (mode == RECENT || mode == ADDED) { setMode(SONGS); return; }
+        if (mode == CONVERT) { setMode(beforeConvert); return; }
         moveTaskToBack(true);
     }
 
@@ -4090,12 +4091,22 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     static final List<String[]> convLine = new ArrayList<>();
     static int convDone = 0;
 
+    String convPrefill = null;
+    boolean convAuto = false;
+    int beforeConvert = SONGS;
+
+    /** Convert is a page that slides in, like the other tabs (not a window on top). */
     void showConvert(String prefill, boolean autoStart) {
-        final AlertDialog[] dlg = new AlertDialog[1];
+        convPrefill = prefill;
+        convAuto = autoStart;
+        if (mode != CONVERT) beforeConvert = mode == ALBUM ? ALBUMS : (mode == GAME || mode == GAMES || mode == RECENT || mode == ADDED) ? SONGS : mode;
+        setMode(CONVERT);
+    }
+
+    View buildConvert(String prefill, boolean autoStart) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(20), dp(20), dp(12));
-        box.setBackground(round(t.card, 24));
+        box.setPadding(dp(16), dp(10), dp(16), dp(24));
         box.addView(label(icText(R.drawable.ic_download, "Convert a link"), t.ink, 20, true));
         TextView sub = label("Search YouTube or paste a link. The song is saved as an MP3 in your music, sorted into its style folder.", t.mute, 13, false);
         sub.setPadding(0, dp(2), 0, dp(10));
@@ -4258,7 +4269,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         };
         convertUi.run();
 
-        close.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); });
+        close.setOnClickListener(v -> setMode(beforeConvert));
         go.setOnClickListener(v -> {
             if (converter != null) {
                 if (Converter.findUrl(in.getText().toString()) == null) { toast("Paste a link or tap the download button on a search result"); return; }
@@ -4304,11 +4315,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
         box.setFocusableInTouchMode(true); // taps outside the boxes take the focus away from them
         sc.addView(box);
-        dlg[0] = new AlertDialog.Builder(this).setView(sc).create();
-        dlg[0].setOnDismissListener(d -> { convertUi = null; stopPreview(); });
-        dlg[0].show();
-        if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        if (autoStart && prefill != null) startConvert(prefill, null, kb[0], look.isChecked());
+        if (autoStart && prefill != null) handler.post(() -> startConvert(prefill, null, kb[0], look.isChecked()));
+        return sc;
     }
 
     String convQuery = "";
@@ -6796,11 +6804,12 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     void swipeTab(int dir) {
-        int cur = mode == ALBUM ? ALBUMS : (mode == RECENT || mode == ADDED) ? SONGS : mode;
+        int cur = mode == ALBUM ? ALBUMS : (mode == RECENT || mode == ADDED) ? SONGS : mode == CONVERT ? 3 : mode;
         if (cur < 0 || cur > 3) return;
         int next = cur + dir;
         if (next < 0) return;
-        if (next == GAMES || next == 4) { if (dir > 0) showConvert(null, false); return; }
+        if (next == GAMES) { if (dir > 0) showConvert(null, false); return; } // after Favorites comes Convert
+        if (next > GAMES) return;
         setMode(next);
     }
 
@@ -7905,7 +7914,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             tab.addView(label(tabs[i], t.mute, 11, false));
             for (int k = 0; k < 2; k++) ((TextView) tab.getChildAt(k)).setGravity(Gravity.CENTER);
             if (m == GAMES) continue; // games are behind the Games button at the top now
-            if (m == 4) tab.setOnClickListener(v -> { pop(tab.getChildAt(0)); showConvert(null, false); });
+            if (m == 4) tab.setOnClickListener(v -> { pop(tab.getChildAt(0)); if (mode != CONVERT) showConvert(null, false); });
             else tab.setOnClickListener(v -> { if (m != mode) pop(tab.getChildAt(0)); setMode(m); });
             bounce(tab);
             nav.addView(tab, new LinearLayout.LayoutParams(0, -1, 1f));
@@ -7915,7 +7924,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     void updateNav() {
         if (nav == null) return;
-        int active = mode == ALBUM ? ALBUMS : (mode == GAME || mode == GAMES) ? -1 : (mode == RECENT || mode == ADDED) ? SONGS : mode; // no Games tab any more
+        int active = mode == ALBUM ? ALBUMS : (mode == GAME || mode == GAMES) ? -1 : (mode == RECENT || mode == ADDED) ? SONGS : mode == CONVERT ? 3 : mode; // no Games tab any more
         for (int i = 0; i < nav.getChildCount(); i++) {
             LinearLayout tab = (LinearLayout) nav.getChildAt(i);
             int col = i == active ? t.acc : t.mute;
@@ -7933,11 +7942,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             query = "";
             if (search != null) search.setText("");
         }
+        if (mode == CONVERT && m != CONVERT) { convertUi = null; stopPreview(); }
+        final boolean slideIn = m == CONVERT && mode != CONVERT;
         mode = m;
         content.removeAllViews();
         songAdapter = null;
         albumAdapter = null;
-        search.setVisibility(m == GAMES || m == GAME ? View.GONE : View.VISIBLE);
+        search.setVisibility(m == GAMES || m == GAME || m == CONVERT ? View.GONE : View.VISIBLE);
         search.setHint(m == ALBUMS ? "Search albums" : m == RECENT ? "Search recently played" : m == ADDED ? "Search recently added" : m == FAVS ? "Search favorites"
                 : m == ALBUM ? "Search this album" : "Search songs, artists, albums");
         if (m == SONGS || m == FAVS || m == ALBUM || m == RECENT || m == ADDED) {
@@ -7985,6 +7996,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             content.addView(listView);
         } else if (m == GAMES) {
             content.addView(buildGamesMenu());
+        } else if (m == CONVERT) {
+            View page = buildConvert(convPrefill, convAuto);
+            convPrefill = null;
+            convAuto = false;
+            content.addView(page, new FrameLayout.LayoutParams(-1, -1));
+            if (slideIn && fx()) { // slides in from the right, like turning a page
+                page.setTranslationX(getResources().getDisplayMetrics().widthPixels);
+                page.animate().translationX(0).setDuration(280).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+            }
         }
         updateNav();
         refreshList();
