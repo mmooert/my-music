@@ -7762,6 +7762,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             public void afterTextChanged(Editable e) { }
         });
         root.addView(header);
+        headerView = header;
 
         layoutBtn.setOnClickListener(v -> {
             grid = !grid;
@@ -7786,7 +7787,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         root.addView(buildPlayer(), new LinearLayout.LayoutParams(-1, -2));
-        root.addView(buildNav(), new LinearLayout.LayoutParams(-1, dp(58)));
+        navView = buildNav();
+        root.addView(navView, new LinearLayout.LayoutParams(-1, dp(58)));
 
         Bitmap bgPic = backgroundPicture();
         if (bgPic != null) {
@@ -7816,6 +7818,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         Theme wt = widgetTheme();
         MusicWidget.setTheme(this, wt.name, wt.bg, wt.acc, wt.acc2, wt.ink, wt.light, prefs.getBoolean("theme_fx", true));
         refresh();
+    }
+
+    View headerView, navView, seekRowView, ctlView;
+
+    /** Playing a game (chess especially): the header, bottom tabs and big player controls step aside,
+     *  leaving one slim "now playing" line, so the board gets the whole screen. */
+    void gameRoom(boolean on) {
+        int v = on ? View.GONE : View.VISIBLE;
+        for (View x : new View[]{headerView, navView, seekRowView, ctlView}) if (x != null) x.setVisibility(v);
     }
 
     View buildPlayer() {
@@ -7867,6 +7878,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout.LayoutParams skp = new LinearLayout.LayoutParams(-1, -2);
         skp.setMargins(-dp(8), dp(6), -dp(8), 0);
         panel.addView(seek, skp);
+        seekRowView = seek;
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar b, int p, boolean fromUser) { if (fromUser) timeCur.setText(fmt(p)); }
             public void onStartTrackingTouch(SeekBar b) { userSeeking = true; }
@@ -7891,6 +7903,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         ctl.addView(shufBtn); ctl.addView(prevBtn); ctl.addView(playBtn); ctl.addView(nextBtn); ctl.addView(repBtn);
         ctl.addView(timeDur, new LinearLayout.LayoutParams(0, -2, 1f));
         panel.addView(ctl);
+        ctlView = ctl;
 
         shufBtn.setOnClickListener(v -> { setShuffle(!shuffle); refresh(); });
         repBtn.setOnClickListener(v -> toggleRepeat());
@@ -7943,6 +7956,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             if (search != null) search.setText("");
         }
         if (mode == CONVERT && m != CONVERT) { convertUi = null; stopPreview(); }
+        gameRoom(m == GAME);
         final boolean slideIn = m == CONVERT && mode != CONVERT;
         mode = m;
         content.removeAllViews();
