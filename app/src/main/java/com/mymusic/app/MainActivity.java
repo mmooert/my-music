@@ -109,6 +109,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             new Theme("Vinyl", "#101010", "#1C1C1C", "#FFFFFF", "#A0A0A0", "#E63946", "#F1C40F", false),
             new Theme("Game Boy", "#0F380F", "#306230", "#C4DE4A", "#8BAC0F", "#8BAC0F", "#9BBC0F", false),
             new Theme("Comic", "#FFF8E7", "#FFFFFF", "#111111", "#555555", "#E63946", "#1D7BFF", true),
+            new Theme("Coffee", "#1A140F", "#2B221A", "#F7EFE6", "#B5A493", "#B9733F", "#E3B98C", false),
     };
 
     /** The themes before 4.0, in their old order (to move a saved theme over). */
