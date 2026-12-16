@@ -4195,10 +4195,23 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             recBox.removeAllViews();
             if (recs == null) { recBox.addView(label("Finding songs you might like…", t.mute, 13, false)); return; }
             if (recs.isEmpty()) { recBox.addView(label(recsMsg, t.mute, 13, false)); return; }
-            for (Converter.Hit h : recs) recBox.addView(searchRow(h, () -> {
-                prefs.edit().putInt("conv_kbps", kb[0]).putBoolean("conv_lookup", look.isChecked()).apply();
-                startConvert(h.url, h.title, kb[0], look.isChecked());
-            }, () -> in.setText(h.url)));
+            LinearLayout line = null;
+            for (int i = 0; i < recs.size(); i++) {
+                final Converter.Hit h = recs.get(i);
+                if (i % 2 == 0) {
+                    line = new LinearLayout(this);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                    lp.setMargins(0, dp(10), 0, 0);
+                    recBox.addView(line, lp);
+                }
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1f);
+                cp.setMargins(i % 2 == 0 ? 0 : dp(6), 0, i % 2 == 0 ? dp(6) : 0, 0);
+                line.addView(recCard(h, i, () -> {
+                    prefs.edit().putInt("conv_kbps", kb[0]).putBoolean("conv_lookup", look.isChecked()).apply();
+                    startConvert(h.url, h.title, kb[0], look.isChecked());
+                }, () -> in.setText(h.url)), cp);
+            }
+            if (recs.size() % 2 == 1 && line != null) line.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f)); // keeps the last card half width
         };
         loadRecs[0] = () -> {
             recs = null;
@@ -4409,13 +4422,137 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     /** Lower-case letters and digits only, to compare song names. */
     static String norm(String s) { return s == null ? "" : s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", ""); }
 
+    /** Grey = the picture hasn't loaded yet. */
+    int loadingGrey() { return t.light ? 0xFFD6D6D6 : 0xFF3A3A3A; }
+
+    final android.util.LruCache<String, Bitmap> thumbCache = new android.util.LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
+    };
+
+    /** Loads a video picture into iv; the grey placeholder stays until it arrives, or becomes the coloured letter if it can't. */
+    void loadThumb(String url, int max, ImageView iv, TextView ph, long seed, String title) {
+        Runnable failed = () -> {
+            ph.setBackground(grad(tileTop(seed), tileBottom(seed), 0));
+            ph.setText(initial(title));
+            ph.setTextColor(Color.WHITE);
+        };
+        if (url == null) { failed.run(); return; }
+        Bitmap hit = thumbCache.get(url + max);
+        if (hit != null) { iv.setImageBitmap(hit); iv.setVisibility(View.VISIBLE); return; }
+        iv.setTag(url);
+        iv.setVisibility(View.INVISIBLE);
+        pool.execute(() -> {
+            Bitmap b = downloadBitmap(url, max);
+            if (b != null) { b = trimBars(b); thumbCache.put(url + max, b); }
+            final Bitmap fb = b;
+            handler.post(() -> {
+                if (!url.equals(iv.getTag())) return;
+                if (fb == null) { failed.run(); return; }
+                iv.setImageBitmap(fb);
+                iv.setVisibility(View.VISIBLE);
+                iv.setAlpha(0f);
+                iv.animate().alpha(1f).setDuration(180).start();
+            });
+        });
+    }
+
+    /** YouTube pictures often have black bars on top and bottom: cut them off so the square shows the picture. */
+    static Bitmap trimBars(Bitmap b) {
+        int w = b.getWidth(), h = b.getHeight(), top = 0, bot = 0;
+        while (top < h / 4 && darkRow(b, top, w)) top++;
+        while (bot < h / 4 && darkRow(b, h - 1 - bot, w)) bot++;
+        if (top < h / 20 || bot < h / 20) return b; // no real bars (or a dark cover): leave it
+        return Bitmap.createBitmap(b, 0, top, w, h - top - bot);
+    }
+
+    static boolean darkRow(Bitmap b, int y, int w) {
+        for (int k = 0; k < 16; k++) {
+            int c = b.getPixel(w * (2 * k + 1) / 32, y);
+            if (Math.max(Color.red(c), Math.max(Color.green(c), Color.blue(c))) > 24) return false;
+        }
+        return true;
+    }
+
+    /** A recommendation as a card, like the songs in the grid: square picture, name, channel, listen and download. */
+    View recCard(Converter.Hit h, int i, Runnable convert, Runnable pick) {
+        Song fake = new Song(); // only for the theme's card look
+        fake.id = h.url.hashCode();
+        fake.title = h.title;
+        fake.artist = h.uploader;
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout pic = new FrameLayout(this) {
+            @Override protected void onMeasure(int w, int hh) { super.onMeasure(w, w); } // square
+        };
+        TextView ph = label(ic(R.drawable.ic_music), t.light ? 0x40000000 : 0x40FFFFFF, 34, true);
+        ph.setGravity(Gravity.CENTER);
+        ph.setBackground(new ColorDrawable(loadingGrey()));
+        pic.addView(ph, new FrameLayout.LayoutParams(-1, -1));
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        pic.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        if (h.seconds > 0) {
+            TextView len = label(fmt((int) (h.seconds * 1000)), Color.WHITE, 10, true);
+            len.setPadding(dp(5), dp(1), dp(5), dp(1));
+            len.setBackground(round(withAlpha(Color.BLACK, 170), 5));
+            FrameLayout.LayoutParams ll = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+            ll.setMargins(0, 0, dp(5), dp(5));
+            pic.addView(len, ll);
+        }
+        roundClip(pic, 14);
+        card.addView(pic, new LinearLayout.LayoutParams(-1, -2));
+        loadThumb(h.big != null ? h.big : h.thumb, 480, iv, ph, fake.id, h.title);
+        TextView ti = label(h.title, t.ink, 15, true);
+        ti.setSingleLine(true);
+        ti.setEllipsize(TextUtils.TruncateAt.END);
+        TextView up = label(h.uploader, t.mute, 13, false);
+        up.setSingleLine(true);
+        up.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, -2);
+        tp.setMargins(0, dp(6), 0, 0);
+        card.addView(ti, tp);
+        card.addView(up);
+        LinearLayout btns = new LinearLayout(this);
+        btns.setGravity(Gravity.CENTER_VERTICAL);
+        Button play = pill(ic(h.url.equals(previewUrl) ? R.drawable.ic_pause : R.drawable.ic_play), false);
+        play.setContentDescription("Listen first");
+        play.setOnClickListener(v -> { pick.run(); togglePreview(h, play); });
+        Button dl = pill(ic(R.drawable.ic_download), true);
+        dl.setContentDescription("Convert to MP3");
+        dl.setOnClickListener(v -> { stopPreview(); convert.run(); });
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        bp.setMargins(0, 0, dp(4), 0);
+        btns.addView(play, bp);
+        LinearLayout.LayoutParams bp2 = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        bp2.setMargins(dp(4), 0, 0, 0);
+        btns.addView(dl, bp2);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
+        bl.setMargins(0, dp(8), 0, 0);
+        card.addView(btns, bl);
+        card.setOnClickListener(v -> { pick.run(); togglePreview(h, play); });
+        android.graphics.drawable.Drawable sk = songSkin(fake, i, false, false);
+        if (sk != null) { // same look as the songs in this theme
+            if (cardLook()) card.setPadding(dp(12), dp(30), dp(12), dp(30));
+            else card.setPadding(dp(14), dp(14), dp(14), dp(12));
+            card.setBackground(sk);
+            skinText(fake, i, false, ti, up, new TextView(this));
+        } else {
+            card.setPadding(dp(10), dp(10), dp(10), dp(10));
+            card.setBackground(round(t.card, 18));
+        }
+        return card;
+    }
+
     /** One search result: picture, name, channel · length, and a download button. */
     View searchRow(Converter.Hit h, Runnable convert, Runnable pick) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(8), 0, dp(8));
         FrameLayout pic = new FrameLayout(this);
-        pic.setBackground(grad(t.acc2, t.acc, 10));
+        TextView ph = label(ic(R.drawable.ic_music), t.light ? 0x40000000 : 0x40FFFFFF, 20, true);
+        ph.setGravity(Gravity.CENTER);
+        ph.setBackground(new ColorDrawable(loadingGrey()));
+        pic.addView(ph, new FrameLayout.LayoutParams(-1, -1));
         ImageView iv = new ImageView(this);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         pic.addView(iv, new FrameLayout.LayoutParams(-1, -1));
@@ -4429,7 +4566,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
         roundClip(pic, 10);
         row.addView(pic, new LinearLayout.LayoutParams(dp(104), dp(58)));
-        if (h.thumb != null) pool.execute(() -> { Bitmap b = downloadBitmap(h.thumb, 320); handler.post(() -> { if (b != null) iv.setImageBitmap(b); }); });
+        loadThumb(h.thumb, 320, iv, ph, h.url.hashCode(), h.title);
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setPadding(dp(10), 0, dp(6), 0);
@@ -6389,10 +6526,17 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     if (cur) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(t.acc); c.drawRoundRect(box, r, r, p); }
                     break;
                 }
-                case "vinyl": { // a plain dark card: the cover itself is the record
-                    p.setColor(t.card); c.drawRoundRect(box, r, r, p);
-                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(cur ? 2 : 1)); p.setColor(cur ? t.acc : 0x22FFFFFF);
-                    c.drawRoundRect(box, r, r, p);
+                case "vinyl": { // a record sleeve with the record sliding out of it
+                    float rr = box.height() * (small ? 0.42f : 0.36f);
+                    float cx = box.right - rr * 0.35f, cy = box.top + (small ? box.height() / 2f : rr + dp(10));
+                    p.setColor(0xFF0B0B0B); c.drawCircle(cx, cy, rr, p);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(0.7f)); p.setColor(0x22FFFFFF);
+                    for (float g = rr * 0.45f; g < rr; g += dp(3)) c.drawCircle(cx, cy, g, p);
+                    p.setStyle(Paint.Style.FILL); p.setColor(cur ? t.acc2 : t.acc); c.drawCircle(cx, cy, rr * 0.3f, p);
+                    p.setColor(0xFF0B0B0B); c.drawCircle(cx, cy, dp(1.5f), p);
+                    p.setColor(t.card); c.drawRoundRect(box.left, box.top, box.right - rr * 0.9f, box.bottom, r, r, p);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1)); p.setColor(0x33FFFFFF);
+                    c.drawRoundRect(box.left, box.top, box.right - rr * 0.9f, box.bottom, r, r, p);
                     break;
                 }
                 case "gameboy": { // a game cartridge: grey, ridges at the top, a cut corner
@@ -7604,84 +7748,14 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
     }
 
-    void showArt(Song s, ImageView iv, int px) { showArt(s, iv, px, null); }
-
-    /** While the cover loads you see a plain grey picture; then the cover (in Vinyl: as a record),
-     *  or, if the song has no cover, its coloured letter tile. */
-    void showArt(Song s, ImageView iv, int px, TextView badge) {
+    void showArt(Song s, ImageView iv, int px) {
         final String tag = s.id + ":" + px;
-        final boolean vinyl = look().equals("vinyl");
         iv.setTag(tag);
         iv.setImageDrawable(null);
         iv.setVisibility(View.INVISIBLE);
-        if (badge != null) { // grey = still loading
-            badge.setBackground(new ColorDrawable(t.light ? 0xFFD6D6D6 : 0xFF3A3A3A));
-            badge.setText(ic(R.drawable.ic_music));
-            badge.setTextColor(t.light ? 0x33000000 : 0x33FFFFFF);
-        }
         loadArt(s, px, b -> {
-            if (!tag.equals(iv.getTag())) return;
-            if (b != null) { iv.setImageBitmap(vinyl ? recordArt(s, b, px) : b); iv.setVisibility(View.VISIBLE); }
-            else if (vinyl) { iv.setImageBitmap(recordArt(s, null, px)); iv.setVisibility(View.VISIBLE); }
-            else if (badge != null) { // no cover at all: the coloured letter
-                badge.setBackground(grad(tileTop(s.id), tileBottom(s.id), 0));
-                badge.setText(initial(s.title));
-                badge.setTextColor(Color.WHITE);
-            }
+            if (b != null && tag.equals(iv.getTag())) { iv.setImageBitmap(b); iv.setVisibility(View.VISIBLE); }
         });
-    }
-
-    static final android.view.ViewOutlineProvider OVAL = new android.view.ViewOutlineProvider() {
-        @Override public void getOutline(View v, android.graphics.Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); }
-    };
-
-    final android.util.LruCache<String, Bitmap> recordCache = new android.util.LruCache<String, Bitmap>(16 * 1024 * 1024) {
-        @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
-    };
-
-    /** The cover as a vinyl record, like the disc on Now playing: black grooves, the cover as the label, a hole. */
-    Bitmap recordArt(Song s, Bitmap cover, int px) {
-        String key = s.id + ":" + px + ":" + (cover == null ? 0 : 1);
-        Bitmap hit = recordCache.get(key);
-        if (hit != null) return hit;
-        int size = Math.max(dp(40), Math.min(px, dp(260)));
-        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(out);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        float r = size / 2f;
-        p.setColor(0xFF0B0B0B);
-        c.drawCircle(r, r, r, p);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(Math.max(1f, size / 260f));
-        for (float g = r * 0.46f; g < r * 0.98f; g += Math.max(2f, size / 70f)) { p.setColor(0x1FFFFFFF); c.drawCircle(r, r, g, p); }
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(0x14FFFFFF); // the shine
-        c.drawArc(0, 0, size, size, 200, 30, true, p);
-        c.drawArc(0, 0, size, size, 20, 30, true, p);
-        float lr = r * 0.44f;
-        c.save();
-        Path clip = new Path();
-        clip.addCircle(r, r, lr, Path.Direction.CW);
-        c.clipPath(clip);
-        if (cover != null) {
-            int cw = cover.getWidth(), ch = cover.getHeight(), side = Math.min(cw, ch);
-            android.graphics.Rect src = new android.graphics.Rect((cw - side) / 2, (ch - side) / 2, (cw + side) / 2, (ch + side) / 2);
-            c.drawBitmap(cover, src, new RectF(r - lr, r - lr, r + lr, r + lr), p);
-        } else {
-            p.setShader(new android.graphics.LinearGradient(0, r - lr, 0, r + lr, tileTop(s.id), tileBottom(s.id), android.graphics.Shader.TileMode.CLAMP));
-            c.drawCircle(r, r, lr, p);
-            p.setShader(null);
-            p.setColor(Color.WHITE);
-            p.setTextAlign(Paint.Align.CENTER);
-            p.setTextSize(lr * 0.9f);
-            p.setFakeBoldText(true);
-            c.drawText(initial(s.title), r, r + lr * 0.32f, p);
-        }
-        c.restore();
-        p.setColor(0xFF0B0B0B);
-        c.drawCircle(r, r, Math.max(2f, size * 0.025f), p); // the hole
-        recordCache.put(key, out);
-        return out;
     }
 
     // ---------- spinning record ----------
@@ -8540,8 +8614,9 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             boolean isCur = isCurrent(s);
             TextView badge = (TextView) art.getChildAt(0);
             ImageView iv = (ImageView) art.getChildAt(1);
-            if (look().equals("vinyl")) { art.setOutlineProvider(OVAL); art.setClipToOutline(true); } // covers are records here
-            showArt(s, iv, px, badge);
+            badge.setBackground(grad(tileTop(s.id), tileBottom(s.id), 0));
+            badge.setText(initial(s.title));
+            showArt(s, iv, px);
             title.setText(isCur && isPlaying() ? TextUtils.concat(icon(R.drawable.ic_music, 1.0f), " ", s.title) : s.title);
             title.setTextColor(isCur ? t.acc : t.ink);
             if (mode == ADDED && s.added > 0)

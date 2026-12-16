@@ -62,7 +62,7 @@ final class Converter {
 
     /** One YouTube search result. */
     static final class Hit {
-        String title, uploader, url, thumb;
+        String title, uploader, url, thumb, big; // big = a sharper picture for cards
         long seconds;
     }
 
@@ -115,6 +115,10 @@ final class Converter {
                 else if (im.getHeight() >= 90 && (pick.getHeight() < 90 || im.getHeight() < pick.getHeight())) pick = im;
             }
             h.thumb = pick == null ? null : pick.getUrl();
+            Image best = null; // the sharpest one that isn't huge
+            for (Image im : si.getThumbnails())
+                if (im.getHeight() <= 480 && (best == null || im.getHeight() > best.getHeight())) best = im;
+            h.big = best == null ? h.thumb : best.getUrl();
             return h;
         }
     }
