@@ -6389,17 +6389,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     if (cur) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(t.acc); c.drawRoundRect(box, r, r, p); }
                     break;
                 }
-                case "vinyl": { // a record sleeve with the record sliding out of it
-                    float rr = box.height() * (small ? 0.42f : 0.36f);
-                    float cx = box.right - rr * 0.35f, cy = box.top + (small ? box.height() / 2f : rr + dp(10));
-                    p.setColor(0xFF0B0B0B); c.drawCircle(cx, cy, rr, p);
-                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(0.7f)); p.setColor(0x22FFFFFF);
-                    for (float g = rr * 0.45f; g < rr; g += dp(3)) c.drawCircle(cx, cy, g, p);
-                    p.setStyle(Paint.Style.FILL); p.setColor(cur ? t.acc2 : t.acc); c.drawCircle(cx, cy, rr * 0.3f, p);
-                    p.setColor(0xFF0B0B0B); c.drawCircle(cx, cy, dp(1.5f), p);
-                    p.setColor(t.card); c.drawRoundRect(box.left, box.top, box.right - rr * 0.9f, box.bottom, r, r, p);
-                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1)); p.setColor(0x33FFFFFF);
-                    c.drawRoundRect(box.left, box.top, box.right - rr * 0.9f, box.bottom, r, r, p);
+                case "vinyl": { // a plain dark card: the cover itself is the record
+                    p.setColor(t.card); c.drawRoundRect(box, r, r, p);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(cur ? 2 : 1)); p.setColor(cur ? t.acc : 0x22FFFFFF);
+                    c.drawRoundRect(box, r, r, p);
                     break;
                 }
                 case "gameboy": { // a game cartridge: grey, ridges at the top, a cut corner
@@ -7611,14 +7604,84 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         }
     }
 
-    void showArt(Song s, ImageView iv, int px) {
+    void showArt(Song s, ImageView iv, int px) { showArt(s, iv, px, null); }
+
+    /** While the cover loads you see a plain grey picture; then the cover (in Vinyl: as a record),
+     *  or, if the song has no cover, its coloured letter tile. */
+    void showArt(Song s, ImageView iv, int px, TextView badge) {
         final String tag = s.id + ":" + px;
+        final boolean vinyl = look().equals("vinyl");
         iv.setTag(tag);
         iv.setImageDrawable(null);
         iv.setVisibility(View.INVISIBLE);
+        if (badge != null) { // grey = still loading
+            badge.setBackground(new ColorDrawable(t.light ? 0xFFD6D6D6 : 0xFF3A3A3A));
+            badge.setText(ic(R.drawable.ic_music));
+            badge.setTextColor(t.light ? 0x33000000 : 0x33FFFFFF);
+        }
         loadArt(s, px, b -> {
-            if (b != null && tag.equals(iv.getTag())) { iv.setImageBitmap(b); iv.setVisibility(View.VISIBLE); }
+            if (!tag.equals(iv.getTag())) return;
+            if (b != null) { iv.setImageBitmap(vinyl ? recordArt(s, b, px) : b); iv.setVisibility(View.VISIBLE); }
+            else if (vinyl) { iv.setImageBitmap(recordArt(s, null, px)); iv.setVisibility(View.VISIBLE); }
+            else if (badge != null) { // no cover at all: the coloured letter
+                badge.setBackground(grad(tileTop(s.id), tileBottom(s.id), 0));
+                badge.setText(initial(s.title));
+                badge.setTextColor(Color.WHITE);
+            }
         });
+    }
+
+    static final android.view.ViewOutlineProvider OVAL = new android.view.ViewOutlineProvider() {
+        @Override public void getOutline(View v, android.graphics.Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); }
+    };
+
+    final android.util.LruCache<String, Bitmap> recordCache = new android.util.LruCache<String, Bitmap>(16 * 1024 * 1024) {
+        @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
+    };
+
+    /** The cover as a vinyl record, like the disc on Now playing: black grooves, the cover as the label, a hole. */
+    Bitmap recordArt(Song s, Bitmap cover, int px) {
+        String key = s.id + ":" + px + ":" + (cover == null ? 0 : 1);
+        Bitmap hit = recordCache.get(key);
+        if (hit != null) return hit;
+        int size = Math.max(dp(40), Math.min(px, dp(260)));
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        float r = size / 2f;
+        p.setColor(0xFF0B0B0B);
+        c.drawCircle(r, r, r, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1f, size / 260f));
+        for (float g = r * 0.46f; g < r * 0.98f; g += Math.max(2f, size / 70f)) { p.setColor(0x1FFFFFFF); c.drawCircle(r, r, g, p); }
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0x14FFFFFF); // the shine
+        c.drawArc(0, 0, size, size, 200, 30, true, p);
+        c.drawArc(0, 0, size, size, 20, 30, true, p);
+        float lr = r * 0.44f;
+        c.save();
+        Path clip = new Path();
+        clip.addCircle(r, r, lr, Path.Direction.CW);
+        c.clipPath(clip);
+        if (cover != null) {
+            int cw = cover.getWidth(), ch = cover.getHeight(), side = Math.min(cw, ch);
+            android.graphics.Rect src = new android.graphics.Rect((cw - side) / 2, (ch - side) / 2, (cw + side) / 2, (ch + side) / 2);
+            c.drawBitmap(cover, src, new RectF(r - lr, r - lr, r + lr, r + lr), p);
+        } else {
+            p.setShader(new android.graphics.LinearGradient(0, r - lr, 0, r + lr, tileTop(s.id), tileBottom(s.id), android.graphics.Shader.TileMode.CLAMP));
+            c.drawCircle(r, r, lr, p);
+            p.setShader(null);
+            p.setColor(Color.WHITE);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(lr * 0.9f);
+            p.setFakeBoldText(true);
+            c.drawText(initial(s.title), r, r + lr * 0.32f, p);
+        }
+        c.restore();
+        p.setColor(0xFF0B0B0B);
+        c.drawCircle(r, r, Math.max(2f, size * 0.025f), p); // the hole
+        recordCache.put(key, out);
+        return out;
     }
 
     // ---------- spinning record ----------
@@ -8477,9 +8540,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             boolean isCur = isCurrent(s);
             TextView badge = (TextView) art.getChildAt(0);
             ImageView iv = (ImageView) art.getChildAt(1);
-            badge.setBackground(grad(tileTop(s.id), tileBottom(s.id), 0));
-            badge.setText(initial(s.title));
-            showArt(s, iv, px);
+            if (look().equals("vinyl")) { art.setOutlineProvider(OVAL); art.setClipToOutline(true); } // covers are records here
+            showArt(s, iv, px, badge);
             title.setText(isCur && isPlaying() ? TextUtils.concat(icon(R.drawable.ic_music, 1.0f), " ", s.title) : s.title);
             title.setTextColor(isCur ? t.acc : t.ink);
             if (mode == ADDED && s.added > 0)
