@@ -74,10 +74,35 @@ final class Converter {
                 .fromQuery(query, java.util.Collections.singletonList(filter), ""));
         List<Hit> out = new java.util.ArrayList<>();
         for (InfoItem it : info.getRelatedItems()) {
-            if (!(it instanceof StreamInfoItem)) continue;
+            Hit h = toHit(it);
+            if (h == null) continue;
+            out.add(h);
+            if (out.size() >= 20) break;
+        }
+        return out;
+    }
+
+    /** Songs YouTube suggests next to this one (like its "up next" list). */
+    static List<Hit> related(String videoUrl) throws Exception {
+        init();
+        StreamInfo info = StreamInfo.getInfo(videoUrl);
+        List<Hit> out = new java.util.ArrayList<>();
+        List<InfoItem> items = info.getRelatedItems();
+        if (items == null) return out;
+        for (InfoItem it : items) {
+            Hit h = toHit(it);
+            if (h != null) out.add(h);
+            if (out.size() >= 25) break;
+        }
+        return out;
+    }
+
+    static Hit toHit(InfoItem it) {
+        {
+            if (!(it instanceof StreamInfoItem)) return null;
             StreamInfoItem si = (StreamInfoItem) it;
             StreamType st = si.getStreamType();
-            if (st == StreamType.LIVE_STREAM || st == StreamType.AUDIO_LIVE_STREAM) continue;
+            if (st == StreamType.LIVE_STREAM || st == StreamType.AUDIO_LIVE_STREAM) return null;
             Hit h = new Hit();
             h.title = si.getName();
             h.uploader = tidyUploader(si.getUploaderName());
@@ -90,10 +115,8 @@ final class Converter {
                 else if (im.getHeight() >= 90 && (pick.getHeight() < 90 || im.getHeight() < pick.getHeight())) pick = im;
             }
             h.thumb = pick == null ? null : pick.getUrl();
-            out.add(h);
-            if (out.size() >= 20) break;
+            return h;
         }
-        return out;
     }
 
     /** The address of a video's sound, to listen before converting. */

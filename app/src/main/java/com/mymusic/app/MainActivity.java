@@ -4144,6 +4144,21 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         results.setOrientation(LinearLayout.VERTICAL);
         box.addView(results);
 
+        // ---- recommended for you: songs like the ones you play most and love, that you don't have yet
+        LinearLayout recHead = new LinearLayout(this);
+        recHead.setGravity(Gravity.CENTER_VERTICAL);
+        recHead.setPadding(0, dp(16), 0, dp(2));
+        recHead.addView(label(icText(R.drawable.ic_auto, "Recommended for you"), t.ink, 17, true), new LinearLayout.LayoutParams(0, -2, 1f));
+        Button recMore = pill("New picks", false);
+        recMore.setTextSize(12);
+        recMore.setPadding(dp(12), 0, dp(12), 0);
+        recHead.addView(recMore, new LinearLayout.LayoutParams(-2, dp(36)));
+        box.addView(recHead);
+        box.addView(label("Based on what you play most and your favorites. Tap ▶ to hear one first.", t.mute, 12, false));
+        final LinearLayout recBox = new LinearLayout(this);
+        recBox.setOrientation(LinearLayout.VERTICAL);
+        box.addView(recBox);
+
         TextView orLink = label("Or paste a link", t.ink, 15, true);
         orLink.setPadding(0, dp(14), 0, dp(2));
         box.addView(orLink);
@@ -4175,6 +4190,57 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         look.setButtonTintList(android.content.res.ColorStateList.valueOf(t.acc));
         look.setChecked(prefs.getBoolean("conv_lookup", true));
         box.addView(look);
+        final Runnable[] loadRecs = new Runnable[1];
+        final Runnable showRecs = () -> {
+            recBox.removeAllViews();
+            if (recs == null) { recBox.addView(label("Finding songs you might like…", t.mute, 13, false)); return; }
+            if (recs.isEmpty()) { recBox.addView(label(recsMsg, t.mute, 13, false)); return; }
+            for (Converter.Hit h : recs) recBox.addView(searchRow(h, () -> {
+                prefs.edit().putInt("conv_kbps", kb[0]).putBoolean("conv_lookup", look.isChecked()).apply();
+                startConvert(h.url, h.title, kb[0], look.isChecked());
+            }, () -> in.setText(h.url)));
+        };
+        loadRecs[0] = () -> {
+            recs = null;
+            showRecs.run();
+            final List<Song> seeds = recSeeds();
+            final Set<String> mine = new HashSet<>();
+            for (Song x : all) { String k = norm(x.title); if (k.length() >= 4) mine.add(k); }
+            pool.execute(() -> {
+                List<Converter.Hit> out = new ArrayList<>();
+                String err = null;
+                Set<String> seen = new HashSet<>();
+                List<List<Converter.Hit>> lists = new ArrayList<>();
+                for (Song seed : seeds) {
+                    try {
+                        List<Converter.Hit> found = Converter.search(cleanQuery(seed), true);
+                        if (found.isEmpty()) continue;
+                        seen.add(found.get(0).url); // that's the song itself
+                        lists.add(Converter.related(found.get(0).url));
+                    } catch (Throwable e) { err = Converter.friendly(e); }
+                }
+                // take turns from each list, so the picks are a mix
+                for (int round = 0; round < 8 && out.size() < 15; round++)
+                    for (List<Converter.Hit> l : lists) {
+                        if (round >= l.size() || out.size() >= 15) continue;
+                        Converter.Hit h = l.get(round);
+                        if (!seen.add(h.url) || h.seconds < 60 || h.seconds > 600) continue;
+                        String nt = norm(h.title);
+                        boolean have = false;
+                        for (String k : mine) if (nt.contains(k)) { have = true; break; }
+                        if (!have) out.add(h);
+                    }
+                final String fe = err;
+                handler.post(() -> {
+                    recs = out;
+                    recsMsg = !out.isEmpty() ? "" : seeds.isEmpty() ? "Play some songs first, then picks will show up here."
+                            : fe != null ? fe : "No new picks right now. Tap New picks to try again.";
+                    if (convertUi != null) showRecs.run();
+                });
+            });
+        };
+        recMore.setOnClickListener(v -> loadRecs[0].run());
+        if (recs == null) loadRecs[0].run(); else showRecs.run(); // kept while the app is open, so it doesn't reload every time
 
         // progress card
         LinearLayout card = new LinearLayout(this);
@@ -4321,6 +4387,27 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     String convQuery = "";
+    /** Recommended songs (null = still looking). */
+    List<Converter.Hit> recs = null;
+    String recsMsg = "";
+
+    /** Up to 3 of your songs to base picks on: most played, favorites and recently played, mixed. */
+    List<Song> recSeeds() {
+        List<Song> pool2 = new ArrayList<>();
+        if (stats != null) {
+            List<Song> played = new ArrayList<>();
+            for (Song x : all) if (stats.plays(editKey(x)) > 0) played.add(x);
+            Collections.sort(played, (a, b) -> stats.plays(editKey(b)) - stats.plays(editKey(a)));
+            pool2.addAll(played.subList(0, Math.min(10, played.size())));
+        }
+        for (Song x : favSongs()) if (!pool2.contains(x)) pool2.add(x);
+        for (Song x : recentSongs()) if (!pool2.contains(x)) pool2.add(x);
+        Collections.shuffle(pool2, random);
+        return new ArrayList<>(pool2.subList(0, Math.min(3, pool2.size())));
+    }
+
+    /** Lower-case letters and digits only, to compare song names. */
+    static String norm(String s) { return s == null ? "" : s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", ""); }
 
     /** One search result: picture, name, channel · length, and a download button. */
     View searchRow(Converter.Hit h, Runnable convert, Runnable pick) {
