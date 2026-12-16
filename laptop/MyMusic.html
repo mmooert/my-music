@@ -22,6 +22,10 @@ body[data-look="cards"],body[data-look="gameboy"]{font-family:"Press Start 2P",m
 body[data-look="cards"] .head h1,body[data-look="gameboy"] .head h1{font-size:22px}
 body[data-look="comic"]{font-family:"Comic Neue","Comic Sans MS",cursive;font-weight:700}
 body[data-look="vinyl"]{font-family:Georgia,"Times New Roman",serif}
+body[data-look="steam"]{font-family:Georgia,"Times New Roman",serif}
+body[data-look="steam"] .card,body[data-look="steam"] .row{background:radial-gradient(circle at calc(100% - 26px) 50%,transparent 11px,color-mix(in srgb,var(--acc) 35%,transparent) 12px 13.5px,transparent 15px),var(--card)}
+body[data-look="steam"] .card{background:radial-gradient(circle at calc(100% - 2px) 2px,transparent 13px,color-mix(in srgb,var(--acc) 45%,transparent) 14px 16px,transparent 17px),var(--card)}
+body[data-look="steam"] .card.cur,body[data-look="steam"] .row.cur{box-shadow:0 0 0 2px var(--acc)}
 body[data-look="cassette"]{font-family:"Arial Narrow","Roboto Condensed",Sora,sans-serif;font-weight:600}
 /* songs look different in each theme */
 body[data-look="cards"] .card{background:#FDFBF5;color:#1A1A2E;border:1px solid #D6D3CC;box-shadow:2px 3px 0 rgba(0,0,0,.35);position:relative;padding:26px 10px}
@@ -256,6 +260,7 @@ const THEMES = [ // name, bg, card, ink, mute, acc, acc2, light, look (the same 
   ['Vinyl', '#101010', '#1C1C1C', '#FFFFFF', '#A0A0A0', '#E63946', '#F1C40F', 0, 'vinyl'],
   ['Game Boy', '#0F380F', '#306230', '#C4DE4A', '#8BAC0F', '#8BAC0F', '#9BBC0F', 0, 'gameboy'],
   ['Comic', '#FFF8E7', '#FFFFFF', '#111111', '#555555', '#E63946', '#1D7BFF', 1, 'comic'],
+  ['Coffee', '#1A140F', '#2B221A', '#F7EFE6', '#B5A493', '#B9733F', '#E3B98C', 0, 'steam'],
 ];
 let theme = Math.max(0, THEMES.findIndex(t => t[0] === store.get('themeName', 'Dark'))); // old themes are gone: Dark
 function applyTheme() {
@@ -278,10 +283,10 @@ function startFx() {
   cv.width = w * dpr; cv.height = h * dpr; cv.style.width = w + 'px'; cv.style.height = h + 'px';
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
   const t = THEMES[theme], look = t[8];
-  const moving = (look === 'matrix' || look === 'cards') && store.get('fx', true) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const moving = (look === 'matrix' || look === 'cards' || look === 'steam') && store.get('fx', true) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   const drawStill = still[look];
   if (drawStill) { drawStill(c, w, h, t); return; }
-  if (look !== 'matrix' && look !== 'cards') return;
+  if (look !== 'matrix' && look !== 'cards' && look !== 'steam') return;
   const cols = Math.ceil(w / 16), drops = Array.from({ length: cols }, () => Math.random() * h / 16);
   const cards = Array.from({ length: 9 }, (_, i) => ({ x: Math.random(), y: Math.random(), s: .4 + Math.random() * .6, r: Math.random() * 6 }));
   let tt = 0;
@@ -289,7 +294,21 @@ function startFx() {
     fxRaf = requestAnimationFrame(frame);
     if (document.hidden || now - fxLast < 50) return; // about 20 frames a second, nothing when hidden
     fxLast = now; tt += .05;
-    if (look === 'matrix') {
+    if (look === 'steam') { // wisps of steam rising and swaying, like from a hot cup
+      c.clearRect(0, 0, w, h);
+      c.lineCap = 'round';
+      for (let i = 0; i < 7; i++) {
+        const x0 = w * (.1 + i * .13), ph = i * 1.7;
+        for (let k = 0; k < 3; k++) {
+          c.beginPath();
+          for (let y = h; y > h * .1; y -= 12) {
+            const p = (h - y) / h, x = x0 + Math.sin(p * 6 + tt * .8 + ph + k) * 30 * p + k * 10;
+            if (y === h) c.moveTo(x, y); else c.lineTo(x, y);
+          }
+          c.strokeStyle = 'rgba(247,239,230,' + (.035 - k * .008) + ')'; c.lineWidth = 18 - k * 5; c.stroke();
+        }
+      }
+    } else if (look === 'matrix') {
       c.fillStyle = 'rgba(2,10,3,.12)'; c.fillRect(0, 0, w, h);
       c.font = '15px Consolas,monospace'; c.fillStyle = t[5];
       for (let i = 0; i < cols; i++) {
@@ -699,7 +718,7 @@ function toggleFav(s) {
   saveFavs(); render();
 }
 $('themeBtn').onclick = () => {
-  dialog('<h3>Choose a look</h3><p>Each theme changes the background, the songs and the letters.</p><label style="display:block;margin:0 0 10px"><input type="checkbox" id="mvbg" ' + (store.get('fx', true) ? 'checked' : '') + '> Moving backgrounds (Matrix rain, floating cards)</label>' + THEMES.map((t, i) =>
+  dialog('<h3>Choose a look</h3><p>Each theme changes the background, the songs and the letters.</p><label style="display:block;margin:0 0 10px"><input type="checkbox" id="mvbg" ' + (store.get('fx', true) ? 'checked' : '') + '> Moving backgrounds (Matrix rain, floating cards, coffee steam)</label>' + THEMES.map((t, i) =>
     `<button class="opt ${i === theme ? 'on' : ''}" data-t="${i}"><span class="sw" style="background:${t[1]}"><i style="background:linear-gradient(135deg,${t[6]},${t[5]})"></i></span>${esc(t[0])}${i === theme ? ' ✓' : ''}</button>`).join(''), v => {
     const mv = v.querySelector('#mvbg'); if (mv) mv.onchange = () => { store.set('fx', mv.checked); startFx(); };
     v.onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; theme = +b.dataset.t; store.set('themeName', THEMES[theme][0]); applyTheme(); v.remove(); render(); };
