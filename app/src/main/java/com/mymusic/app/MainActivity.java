@@ -344,6 +344,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         repeat = prefs.getBoolean("repeat", false);
         loadStore();
         setupSession();
+        listenForUnplug();
         buildUi();
         showWhatsNew();
         showLastCrash();
@@ -1645,7 +1646,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(label("Settings", t.ink, 20, true));
         android.content.res.ColorStateList stint = android.content.res.ColorStateList.valueOf(t.acc);
         String[][] toggles = {{"smart_shuffle", "Smart shuffle", "Shuffle picks songs that flow into each other (similar style, not the same artist again and again)"},
-                {"smooth_fade", "Smooth transitions", "Songs fade into each other instead of stopping and starting"}};
+                {"smooth_fade", "Smooth transitions", "Songs fade into each other instead of stopping and starting"},
+                {"pause_unplug", "Pause when headphones disconnect", "Music pauses when you unplug your headphones or your Bluetooth earbuds disconnect, so it doesn't suddenly play out loud"}};
         for (String[] tg : toggles) {
             android.widget.Switch sw = new android.widget.Switch(this);
             sw.setText(tg[1]);
@@ -2303,6 +2305,28 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         handler.post(ticker);
     }
 
+    android.content.BroadcastReceiver unplugRx;
+
+    /** Headphones pulled out or Bluetooth earbuds disconnected: pause, so the music doesn't blast from the speaker. */
+    void listenForUnplug() {
+        unplugRx = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                if (!android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction())) return;
+                if (!prefs.getBoolean("pause_unplug", true)) return;
+                boolean paused = false;
+                if (isPlaying()) { toggle(); paused = true; }
+                if (previewPlayer != null && previewPlayer.isPlaying()) {
+                    previewPlayer.pause();
+                    if (previewBtn != null) previewBtn.setText(ic(R.drawable.ic_play));
+                    paused = true;
+                }
+                if (paused) toast("Paused: headphones disconnected");
+            }
+        };
+        try { registerReceiver(unplugRx, new android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY)); }
+        catch (Exception ignored) { }
+    }
+
     @Override
     protected void onDestroy() {
         if (live == this) live = null;
@@ -2315,6 +2339,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         stopPreview();
         stopChessNet();
         if (updateReceiver != null) { try { unregisterReceiver(updateReceiver); } catch (Exception ignored) { } updateReceiver = null; }
+        if (unplugRx != null) { try { unregisterReceiver(unplugRx); } catch (Exception ignored) { } unplugRx = null; }
         PlaybackService.controller = null;
         PlaybackService.stop(this);
         MusicWidget.playing = false;
