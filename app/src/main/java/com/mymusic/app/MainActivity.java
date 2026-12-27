@@ -684,6 +684,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         // the pet's daily gift waits until you open My pet (nothing game-related loads at start)
         scanExtraFolders();
         handler.postDelayed(this::checkNewSongs, 1200);
+        handler.postDelayed(this::resortNotSure, 2500);
     }
 
     /** After restoring a backup (maybe from another phone): find the same songs by file name and size. */
@@ -999,32 +1000,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     /** Guesses a style folder from songs you already sorted, then from words in the name and the genre. */
     static String guessStyle(Song s, Map<String, Map<String, Integer>> known) {
-        String ar = s.artist == null ? "" : s.artist.toLowerCase(Locale.ROOT).trim();
-        String text = ((s.title == null ? "" : s.title) + " " + (s.name == null ? "" : s.name)).toLowerCase(Locale.ROOT);
-        if (has(text, "slowed", "sped up", "speed up", "nightcore", "hardstyle", "bass boost", "reverb", "phonk", "mashup", "8d audio", "looped", "tiktok"))
-            return "Slowed, Hardstyle & Edits";
-        if (!ar.isEmpty() && !ar.equals("unknown artist") && known.containsKey(ar)) {
-            String best = null; int n = 0;
-            for (Map.Entry<String, Integer> e : known.get(ar).entrySet()) if (e.getValue() > n) { n = e.getValue(); best = e.getKey(); }
-            if (best != null) return best;
-        }
-        if (has(text, " ost", "soundtrack", "anime", "opening", "op ", "ending", "undertale", "deltarune", "persona", "hololive",
-                "minecraft", "sonic", "pokemon", "zelda", "fnaf", "fnf", "friday night funkin", "ultrakill", "jojo", "evangelion"))
-            return "Anime, Games & Soundtracks";
-        String g = s.genre == null ? "" : s.genre.toLowerCase(Locale.ROOT);
-        String all = g + " " + text;
-        if (has(g, "metal", "core", "grind", "thrash", "doom")) return "Metal";
-        if (has(g, "shoegaze", "dream", "ambient", "slowcore", "lo-fi", "lofi")) return "Dreamy & Shoegaze";
-        if (has(g, "goth", "darkwave", "industrial", "post-punk", "ebm", "coldwave")) return "Goth & Darkwave";
-        if (has(g, "hip hop", "hip-hop", "rap", "trap", "drill")) return "Rap & Hip-Hop";
-        if (has(g, "soul", "funk", "r&b", "rnb", "jazz", "disco", "city pop", "chill")) return "Soul, Funk & Chill";
-        if (has(g, "latin", "reggaeton", "espa", "flamenco", "salsa", "bachata")) return "Espanol";
-        if (has(g, "indie", "alternative", "emo", "bedroom")) return "Indie & Alternative";
-        if (has(g, "pop", "dance", "edm", "house", "electro", "techno", "dubstep")) return "Pop & Dance";
-        if (has(g, "rock", "punk", "grunge")) return "Rock";
-        if (has(g, "classical", "world", "folk", "oldies", "greek")) return "International & Classics";
-        if (has(all, "remix", "edit", " x ")) return "Slowed, Hardstyle & Edits";
-        return "Not sure";
+        return Styles.guess(s.title, s.name, s.artist, s.genre, known);
     }
 
     final Map<Long, String> styleCache = new HashMap<>();
@@ -1292,6 +1268,66 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 + (added > 0 ? " and added them to your style albums" : ""), android.widget.Toast.LENGTH_LONG).show();
         orgSongs.clear(); orgStyles.clear();
         loadSongs();
+    }
+
+    /** Puts the song in your album for its style, if you have one (made by Auto-organize). */
+    boolean addToStyleAlbum(long id, String style) {
+        if (style == null || style.equals(Styles.NOT_SURE)) return false;
+        for (Album a : userAlbums)
+            if (a.name.equalsIgnoreCase(style)) { if (a.ids.contains(id)) return false; a.ids.add(id); return true; }
+        return false;
+    }
+
+    boolean resorting = false;
+
+    /** Converted songs that went into "Not sure": look again (your sorted songs, the artist's genre on Apple Music)
+     *  and move them into their style folder. Only songs My Music made itself can be moved without asking. */
+    void resortNotSure() {
+        if (resorting || Build.VERSION.SDK_INT < 30 || !prefs.getBoolean("sort_converted", true)) return;
+        final Set<String> tried = new HashSet<>(prefs.getStringSet("resort_tried", new HashSet<>()));
+        final List<Song> todo = new ArrayList<>();
+        for (Song s : all) if (Styles.NOT_SURE.equals(styleFolderOf(s)) && s.id >= 0 && !tried.contains(editKey(s))) todo.add(s);
+        if (todo.isEmpty()) return;
+        while (todo.size() > 25) todo.remove(todo.size() - 1); // a few at a time
+        resorting = true;
+        final Map<String, Map<String, Integer>> knownNow = new HashMap<>(knownStyles());
+        pool.execute(() -> {
+            final List<String> styles = new ArrayList<>();
+            for (Song s : todo) {
+                String st = guessStyle(s, knownNow);
+                if (st.equals(Styles.NOT_SURE)) {
+                    String g = Converter.artistGenre(s.artist);
+                    String fg = Styles.fromGenre(g);
+                    if (fg != null) st = fg;
+                }
+                styles.add(st);
+            }
+            handler.post(() -> {
+                int moved = 0;
+                boolean albums = false;
+                for (int i = 0; i < todo.size(); i++) {
+                    Song s = todo.get(i);
+                    String st = styles.get(i);
+                    tried.add(editKey(s)); // one go per song, so nothing loops
+                    if (st.equals(Styles.NOT_SURE)) continue;
+                    try {
+                        android.content.ContentValues v = new android.content.ContentValues();
+                        v.put(MediaStore.Audio.Media.RELATIVE_PATH, ORG_ROOT + st + "/");
+                        if (getContentResolver().update(s.uri, v, null, null) > 0) {
+                            moved++;
+                            if (addToStyleAlbum(s.id, st)) albums = true;
+                        }
+                    } catch (Exception ignored) { } // not made by My Music: leave it
+                }
+                prefs.edit().putStringSet("resort_tried", tried).apply();
+                if (albums) saveAlbums();
+                resorting = false;
+                if (moved > 0) {
+                    toast("Sorted " + moved + " converted song" + (moved == 1 ? "" : "s") + " into their style folders");
+                    loadSongs();
+                }
+            });
+        });
     }
 
     /** After songs load: if new songs showed up outside Music/o, offer to sort them. */
@@ -1647,6 +1683,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         android.content.res.ColorStateList stint = android.content.res.ColorStateList.valueOf(t.acc);
         String[][] toggles = {{"smart_shuffle", "Smart shuffle", "Shuffle picks songs that flow into each other (similar style, not the same artist again and again)"},
                 {"smooth_fade", "Smooth transitions", "Songs fade into each other instead of stopping and starting"},
+                {"sort_converted", "Auto-sort converted songs", "Songs you convert go into their style folder (Rock, Metal, Pop & Dance…) and your style album. Ones it wasn't sure about get sorted later when it finds out"},
                 {"pause_unplug", "Pause when headphones disconnect", "Music pauses when you unplug your headphones or your Bluetooth earbuds disconnect, so it doesn't suddenly play out loud"}};
         for (String[] tg : toggles) {
             android.widget.Switch sw = new android.widget.Switch(this);
@@ -4722,8 +4759,13 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     void convertedNow(Converter.Result r) {
         if (convertUi != null) convertUi.run();
         if (r.error == null) {
+            boolean sorted = r.style != null && !r.style.equals(Styles.NOT_SURE);
+            if (sorted && prefs.getBoolean("sort_converted", true) && r.uri != null && "content".equals(r.uri.getScheme())) {
+                try { if (addToStyleAlbum(android.content.ContentUris.parseId(r.uri), r.style)) saveAlbums(); } catch (Exception ignored) { }
+            }
             if (convLine.isEmpty() && converter == null) {
-                toast(convDone > 1 ? "All done: " + convDone + " songs saved ✓" : "Saved \"" + r.title + "\" ✓");
+                toast(convDone > 1 ? "All done: " + convDone + " songs saved ✓"
+                        : "Saved \"" + r.title + "\" ✓" + (sorted ? "  →  " + r.style : ""));
                 confetti();
                 convDone = 0;
             }

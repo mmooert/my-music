@@ -123,6 +123,24 @@ final class Converter {
         }
     }
 
+    static final java.util.Map<String, String> artistGenres = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** The artist's main genre on Apple Music ("Alternative", "Hip-Hop/Rap"…), or null. Remembered while the app runs. */
+    static String artistGenre(String artist) {
+        if (artist == null || artist.trim().isEmpty() || artist.equals("Unknown artist")) return null;
+        String key = Styles.norm(artist);
+        if (key.isEmpty()) return null;
+        String hit = artistGenres.get(key);
+        if (hit != null) return hit.isEmpty() ? null : hit;
+        String g = null;
+        try {
+            g = Styles.artistGenre(MainActivity.httpGet("https://itunes.apple.com/search?media=music&entity=musicArtist&limit=10&term="
+                    + java.net.URLEncoder.encode(artist, "UTF-8")), artist);
+        } catch (Exception ignored) { }
+        artistGenres.put(key, g == null ? "" : g);
+        return g;
+    }
+
     /** The address of a video's sound, to listen before converting. */
     static String audioUrl(String videoUrl) throws Exception {
         init();
@@ -209,6 +227,13 @@ final class Converter {
                     if (m.art != null) coverUrl = m.art;
                 }
             }
+            // no genre yet: ask Apple Music what the artist plays, so the song lands in the right style folder
+            if (genre == null || genre.trim().isEmpty()) {
+                l.step("Working out the style…", 8);
+                genre = artistGenre(artist);
+            }
+            List<String> tags = null;
+            try { tags = info.getTags(); } catch (Throwable ignored) { }
             r.title = title; r.artist = artist;
             check();
 
@@ -235,6 +260,10 @@ final class Converter {
 
             r.fileName = safeFileName(artist.equals("Unknown artist") ? title : artist + " - " + title) + ".mp3";
             r.style = l.styleFor(title, artist, genre, r.fileName);
+            if (r.style == null || r.style.equals(Styles.NOT_SURE)) { // last try: the video's own tags
+                String ts = Styles.fromTags(tags);
+                if (ts != null) r.style = ts;
+            }
             l.step("Saving…", 97);
             r.uri = save(ctx, mp3, r);
             l.step("Done", 100);
