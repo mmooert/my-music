@@ -1813,6 +1813,39 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                 + (lastB > 0 ? " Last backup: " + android.text.format.DateFormat.getMediumDateFormat(this).format(new java.util.Date(lastB)) + "." : "")),
                 t.mute, 12, false));
 
+        TextView trH = label("Transfer to my laptop", t.ink, 16, true);
+        trH.setPadding(0, dp(12), 0, dp(4));
+        box.addView(trH);
+        final TextView trKey = label("", t.ink, 22, true);
+        trKey.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        final TextView trSub = label("", t.mute, 12, false);
+        final Runnable trShow = () -> {
+            boolean on = transfer != null;
+            int ip = TransferServer.wifiAddress();
+            trKey.setVisibility(on && ip != 0 ? View.VISIBLE : View.GONE);
+            trKey.setText(TransferServer.key(ip, transferSecret()));
+            trSub.setText(!on ? "Sends songs your laptop doesn't have yet, straight over your Wi-Fi. Turn it on to get your key."
+                    : ip == 0 ? "Connect this phone to your Wi-Fi, then open Settings again to see your key."
+                    : "This is your key. On your laptop, open My Music, press Check my files and type it in once. "
+                    + "Keep My Music open on this phone while the songs are sent. "
+                    + "It turns itself off after 10 minutes. Only use it on your own Wi-Fi, and don't share your key.");
+        };
+        android.widget.Switch trSw = new android.widget.Switch(this);
+        trSw.setText("Let my laptop get my songs");
+        trSw.setTextColor(t.ink);
+        trSw.setTextSize(16);
+        trSw.setThumbTintList(stint);
+        trSw.setChecked(transfer != null);
+        trSw.setOnCheckedChangeListener((b, on) -> {
+            if (on) startTransfer(); else stopTransfer();
+            if (on && transfer == null) b.setChecked(false); // it couldn't start
+            trShow.run();
+        });
+        box.addView(trSw);
+        box.addView(trKey);
+        box.addView(trSub);
+        trShow.run();
+
         Set<String> hs = prefs.getStringSet("hidden_songs", new HashSet<>());
         if (!hs.isEmpty()) {
             Button unhide = pill(icText(R.drawable.ic_hide, "Show " + hs.size() + " hidden song" + (hs.size() == 1 ? "" : "s") + " again"), false);
@@ -2368,6 +2401,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     protected void onDestroy() {
         if (live == this) live = null;
         convertUi = null;
+        stopTransfer();
         handler.removeCallbacks(ticker);
         if (gameCleanup != null) gameCleanup.run();
         if (record != null) record.setSpinning(false);
@@ -5079,6 +5113,70 @@ public class MainActivity extends Activity implements PlaybackService.Controller
 
     void openInBrowser(String url) {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) { }
+    }
+
+    // ---------- transfer: your laptop fetches new songs over Wi-Fi with your key ----------
+    TransferServer transfer;
+
+    /** Kept apart from the other settings, so the key never ends up in a backup file. */
+    SharedPreferences transferPrefs() { return getSharedPreferences("transfer_key", MODE_PRIVATE); }
+
+    int transferSecret() {
+        int s = transferPrefs().getInt("secret", 0);
+        if (s == 0) { s = 1 + new java.security.SecureRandom().nextInt(0xFFFFFFF - 1); transferPrefs().edit().putInt("secret", s).apply(); }
+        return s;
+    }
+
+    /** Turns itself off after 10 minutes, but never in the middle of sending songs. */
+    final Runnable transferOff = new Runnable() {
+        @Override public void run() {
+            if (transfer == null) return;
+            if (System.currentTimeMillis() - transfer.lastUsed < 60000) { handler.postDelayed(this, 60000); return; }
+            stopTransfer();
+        }
+    };
+
+    void stopTransfer() {
+        handler.removeCallbacks(transferOff);
+        if (transfer != null) { transfer.stop(); transfer = null; }
+    }
+
+    void startTransfer() {
+        if (transfer != null) return;
+        String id = transferPrefs().getString("id", null);
+        if (id == null) { id = java.util.UUID.randomUUID().toString(); transferPrefs().edit().putString("id", id).apply(); }
+        TransferServer s = new TransferServer(phoneName(), id, transferSecret(), new TransferServer.Source() {
+            /** The song list belongs to the screen's thread, so it's read there. */
+            <T> T onScreen(java.util.concurrent.Callable<T> c) throws Exception {
+                java.util.concurrent.FutureTask<T> f = new java.util.concurrent.FutureTask<>(c);
+                handler.post(f);
+                return f.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            }
+
+            @Override public List<TransferServer.Item> items() throws Exception {
+                return onScreen(() -> {
+                    List<TransferServer.Item> out = new ArrayList<>();
+                    for (Song x : all) {
+                        TransferServer.Item i = new TransferServer.Item();
+                        i.id = x.id; i.size = x.size; i.added = x.added;
+                        i.name = x.path != null ? new File(x.path).getName() : x.name;
+                        if (i.name == null || i.name.isEmpty()) continue;
+                        String f = styleFolderOf(x);
+                        i.style = f != null && !f.isEmpty() && !f.equals("Not sure") ? f : styleOf(x);
+                        if (i.style == null || i.style.isEmpty()) i.style = "Not sure";
+                        out.add(i);
+                    }
+                    return out;
+                });
+            }
+
+            @Override public java.io.InputStream open(long id) throws Exception {
+                Uri u = onScreen(() -> { Song x = byId.get(id); return x == null ? null : x.uri; });
+                return u == null ? null : getContentResolver().openInputStream(u);
+            }
+        });
+        try { s.start(); transfer = s; handler.postDelayed(transferOff, 10 * 60000L); }
+        catch (Exception e) { toast("Couldn't start. Close My Music completely and open it again."); }
     }
 
     // ---------- backup & restore ----------
