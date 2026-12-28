@@ -1824,7 +1824,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             int ip = TransferServer.wifiAddress();
             trKey.setVisibility(on && ip != 0 ? View.VISIBLE : View.GONE);
             trKey.setText(TransferServer.key(ip, transferSecret()));
-            trSub.setText(!on ? "Sends songs your laptop doesn't have yet, straight over your Wi-Fi. Turn it on to get your key."
+            trSub.setText(!on ? "Sends your favorites and the songs your laptop doesn't have yet, straight over your Wi-Fi. Turn it on to get your key."
                     : ip == 0 ? "Connect this phone to your Wi-Fi, then open Settings again to see your key."
                     : "This is your key. On your laptop, open My Music, press Check my files and type it in once. "
                     + "Keep My Music open on this phone while the songs are sent. "
@@ -5156,9 +5156,10 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             @Override public List<TransferServer.Item> items() throws Exception {
                 return onScreen(() -> {
                     List<TransferServer.Item> out = new ArrayList<>();
+                    List<Long> hearts = new ArrayList<>(favs); // oldest first
                     for (Song x : all) {
                         TransferServer.Item i = new TransferServer.Item();
-                        i.id = x.id; i.size = x.size; i.added = x.added;
+                        i.id = x.id; i.size = x.size; i.added = x.added; i.fav = hearts.indexOf(x.id) + 1;
                         i.name = x.path != null ? new File(x.path).getName() : x.name;
                         if (i.name == null || i.name.isEmpty()) continue;
                         String f = styleFolderOf(x);

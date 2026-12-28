@@ -25,7 +25,7 @@ final class TransferServer {
     static final int PORT = 47800;
     static final String ABC = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // no I, L, O, U: easy to mix up
 
-    static final class Item { long id, size, added; String name, style; }
+    static final class Item { long id, size, added; int fav; /* 0 = not a favorite, 1 = your oldest favorite, 2 the next… */ String name, style; }
 
     interface Source {
         List<Item> items() throws Exception;
@@ -131,7 +131,7 @@ final class TransferServer {
                 for (Item i : source.items()) {
                     if (comma) b.append(',');
                     comma = true;
-                    b.append("{\"id\":").append(i.id).append(",\"size\":").append(i.size).append(",\"added\":").append(i.added)
+                    b.append("{\"id\":").append(i.id).append(",\"size\":").append(i.size).append(",\"added\":").append(i.added).append(",\"fav\":").append(i.fav)
                             .append(",\"name\":").append(json(i.name)).append(",\"style\":").append(json(i.style)).append('}');
                 }
                 text(out, "200 OK", b.append("]}").toString());

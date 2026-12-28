@@ -186,6 +186,7 @@ canvas.snake{display:block;width:min(520px,100%,calc(100vh - 330px));aspect-rati
 .mem button.done{opacity:.55}
 .hint{color:var(--mute);text-align:center;font-size:13px}
 /* the phone's features */
+.orow{display:grid;grid-template-columns:20px minmax(0,1fr) 150px;gap:10px;align-items:center;padding:6px 2px}.orow small{display:block;color:var(--mute);font-weight:400}.orow select{font:inherit;font-size:12px;color:var(--ink);background:var(--bg);border:0;border-radius:10px;padding:6px;width:100%}
 body[data-look="plain"] :is(.nav.on,.row.cur .t,.heart.on,.cb.on:not(.big),.gtop .sc,.game em){color:var(--ink)}
 body[data-look="plain"] .nav.on{background:color-mix(in srgb,var(--ink) 12%,transparent)}
 .hh{font-size:20px;margin:18px 0 10px}
@@ -511,6 +512,7 @@ async function walk(dir, path, list) {
     } else if (AUDIO.test(name)) list.push({ path: path + name, folder: path.split('/').filter(Boolean).pop() || 'Music', get: () => h.getFile() });
   }
 }
+const realArtist = a => !a || /^<?unknown( artist)?>?$/i.test(a.trim()) ? 'Unknown artist' : a;
 async function scan(entries, label) {
   scanning = true;
   showScanning(0, entries.length);
@@ -523,13 +525,14 @@ async function scan(entries, label) {
       const tg = /\.mp3$/i.test(en.path) ? await readTags(file) : {};
       out[k] = {
         id: en.path, folder: en.folder, file,
-        title: tg.TIT2 || cleanName(file.name), artist: tg.TPE1 || 'Unknown artist', apic: tg.apic || null, cover: null, added: file.lastModified || 0
+        title: tg.TIT2 || cleanName(file.name), artist: realArtist(tg.TPE1), apic: tg.apic || null, cover: null, added: file.lastModified || 0
       };
       if (++done % 25 === 0) showScanning(done, entries.length);
     }
   }
   await Promise.all(Array.from({ length: 8 }, worker));
-  songs = out.filter(Boolean).sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
+  songs = out.filter(Boolean); await applyEdits();
+  songs.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
   byId = new Map(songs.map(s => [s.id, s]));
   queue = queue.map(s => byId.get(s.id) || s); original = original.map(s => byId.get(s.id) || s); // still the same line of songs
   const fm = new Map();
@@ -567,6 +570,7 @@ $('folderBtn').onclick = chooseFolder;
 
 // ---------- covers ----------
 function coverURL(s) {
+  if (s.found) return s.found;
   if (!s.apic) return null;
   if (!s.cover) s.cover = URL.createObjectURL(s.file.slice(s.apic.off, s.apic.off + s.apic.len, s.apic.mime));
   return s.cover;
@@ -672,6 +676,8 @@ $('body').addEventListener('click', e => {
   if (r) { const s = shown[+r.dataset.i]; if (s === cur()) toggle(); else playList(shown, +r.dataset.i); return; }
   const a = e.target.closest('[data-a]');
   if (a) { const al = shown[+a.dataset.a]; openAlbum = al.own || al; mode = 'album'; query = ''; $('search').value = ''; render(); $('main').scrollTop = 0; return; }
+  const tl = e.target.closest('[data-tool]');
+  if (tl) { ({ sync: checkFiles, org: organize, find: findAll })[tl.dataset.tool](); return; }
   const hs = e.target.closest('[data-h]');
   if (hs) { const [k, i] = hs.dataset.h.split('|'), s = homeLists[k][i]; if (s === cur()) toggle(); else playList(homeLists[k], +i); return; }
   const ha = e.target.closest('[data-ha]');
@@ -700,7 +706,7 @@ function welcomeHTML() {
     <p>Pick the folder where your songs live. Your laptop's <b>Music</b> folder is a good start: I'll find every song inside it, including all the style folders.</p>
     <button class="pill fill" id="pick" style="height:48px;padding:0 26px;font-size:16px">📁 Choose my music folder</button>
     <div id="reconnect"></div>
-    <p style="font-size:13px;margin-top:20px">Your songs stay on this laptop. Only names are looked up online, for lyrics and For you.</p></div>`;
+    <p style="font-size:13px;margin-top:20px">Your songs stay on this laptop. Only names are looked up online, for lyrics, covers, styles and For you.</p></div>`;
 }
 function bindWelcome() {
   $('pick').onclick = chooseFolder;
@@ -754,6 +760,8 @@ function songMenu(s, e) {
   const items = [
     [favs.has(s.id) ? '♥  Remove from favorites' : '♡  Add to favorites', () => toggleFav(s)],
     ['＋  Add to album…', () => pickAlbum(s)],
+    ['⌕  Find cover & creator', () => findOne(s)],
+    ['✎  Edit name & creator', () => editSong(s)],
     ['▶  Play next', () => { if (!cur()) playList([s], 0); else { queue.splice(qi + 1, 0, s); toast('Plays next'); } }],
     ['↓  Play last', () => { if (!cur()) playList([s], 0); else { queue.push(s); toast('Added to the end'); } }],
   ];
@@ -813,7 +821,7 @@ function load(start, fade) {
   if ('mediaSession' in navigator) {
     try {
       const u = coverURL(s);
-      navigator.mediaSession.metadata = new MediaMetadata({ title: s.title, artist: s.artist, album: s.folder, artwork: u ? [{ src: u, sizes: '512x512', type: s.apic.mime }] : [] });
+      navigator.mediaSession.metadata = new MediaMetadata({ title: s.title, artist: s.artist, album: s.folder, artwork: u ? [{ src: u, sizes: '512x512' }] : [] });
     } catch (e) {}
   }
   render();
@@ -1002,7 +1010,7 @@ function guessGame(box, sc) {
   roundStart();
 }
 // ================= the phone's features (4.3) =================
-const VERSION = '4.4';
+const VERSION = '4.5';
 const DAY = 86400000;
 function toast(text) {
   document.querySelectorAll('.toast').forEach(x => x.remove());
@@ -1062,7 +1070,7 @@ function homeHTML() {
   ].filter(r => r[1].length);
   homeLists = rows.map(r => r[1]);
   homeAlbums = [...smart, ...albums, ...folders].filter(a => songsOf(a).length).slice(0, 18);
-  return rows.map((r, k) => `<h2 class="hh">${r[0]}</h2><div class="hrow" data-hr="${k}">${r[1].map((s, i) =>
+  return '<div class="chips"><button class="pill" data-tool="sync">⇄ Check my files</button><button class="pill" data-tool="org">▤ Auto-organize</button><button class="pill" data-tool="find">⌕ Find covers & creators</button></div>' + rows.map((r, k) => `<h2 class="hh">${r[0]}</h2><div class="hrow" data-hr="${k}">${r[1].map((s, i) =>
     `<button class="tile ${s === cur() ? 'cur' : ''}" data-h="${k}|${i}">${art(s)}<span class="t">${esc(s.title)}</span><span class="a">${s.artist === 'Unknown artist' ? '&nbsp;' : esc(s.artist)}</span></button>`).join('')}</div>`).join('') +
     `<h2 class="hh">Albums</h2><div class="hrow" data-hr="alb">${homeAlbums.map((a, i) => { const ss = songsOf(a);
       return `<button class="tile" data-ha="${i}">${art(ss[0])}<span class="t">${esc(a.name)}</span><span class="a">${ss.length} song${ss.length === 1 ? '' : 's'}</span></button>`; }).join('')}</div>`;
@@ -1188,9 +1196,9 @@ function showEq() {
 $('setBtn').onclick = () => {
   const rows = [['smartShuffle', 'Smart shuffle', 'Shuffle picks songs that flow into each other'], ['smoothFade', 'Smooth transitions', 'Songs fade into each other instead of stopping and starting'], ['fx', 'Moving backgrounds', 'Matrix rain, floating cards and coffee steam']];
   dialog('<h3>Settings</h3>' + rows.map(r => `<label class="set"><input type="checkbox" data-k="${r[0]}" ${store.get(r[0], true) ? 'checked' : ''}><span><b>${r[1]}</b><small>${r[2]}</small></span></label>`).join('') +
-    `<button class="opt" id="sEq">🎚 Equalizer</button><button class="opt" id="sHp">🎧 Pause when headphones disconnect</button><p style="margin:14px 0 0;font-size:12px">My Music for laptop ${VERSION}</p>`, v => {
+    `<button class="opt" id="sOrg">▤ Auto-organize my songs</button><button class="opt" id="sFind">⌕ Find covers & creators for all songs</button><button class="opt" id="sEq">🎚 Equalizer</button><button class="opt" id="sHp">🎧 Pause when headphones disconnect</button><p style="margin:14px 0 0;font-size:12px">My Music for laptop ${VERSION}</p>`, v => {
     v.querySelectorAll('[data-k]').forEach(c => c.onchange = () => { store.set(c.dataset.k, c.checked); if (c.dataset.k === 'fx') startFx(); if (c.dataset.k === 'smoothFade' && !c.checked) stopTail(); if (c.dataset.k === 'smartShuffle' && shuffle) shuffleRest(); });
-    v.querySelector('#sEq').onclick = showEq; v.querySelector('#sHp').onclick = () => $('hpBtn').onclick();
+    v.querySelector('#sEq').onclick = showEq; v.querySelector('#sOrg').onclick = organize; v.querySelector('#sFind').onclick = findAll; v.querySelector('#sHp').onclick = () => $('hpBtn').onclick();
   });
 };
 
@@ -1580,6 +1588,214 @@ function petGame(box, sc) {
   if (!p || !p.alive) adopt(); else draw();
 }
 
+// ---------- names, creators and covers found online (kept in this app; your MP3 files aren't changed) ----------
+const STYLES = ['Anime, Games & Soundtracks', 'Dreamy & Shoegaze', 'Espanol', 'Goth & Darkwave', 'Indie & Alternative', 'International & Classics', 'Metal', 'Pop & Dance', 'Rap & Hip-Hop', 'Rock', 'Slowed, Hardstyle & Edits', 'Soul, Funk & Chill', 'Not sure'];
+const UNKNOWN = 'Unknown artist';
+let edits = store.get('edits', {}), dullCovers = new Set(); // dullCovers: songs that only have a stand-in picture
+function saveEdits() { store.set('edits', edits); }
+async function applyEdits() { // after every scan
+  await Promise.all(songs.map(async s => {
+    const e = edits[s.id]; if (!e) return;
+    if (e.t) s.title = e.t; if (e.a) s.artist = e.a; if (e.g) s.genre = e.g; if (e.d) s.added = e.d;
+    if (e.c) { const b = await idbGet('cov:' + s.id); s.found = b ? URL.createObjectURL(b) : web(e.c); }
+  }));
+}
+/** The same picture on songs by 3 or more different creators is a stand-in, not a real cover. */
+async function findDull() {
+  const by = {}, hit = new Set();
+  songs.forEach(s => { if (s.apic) (by[s.apic.len] = by[s.apic.len] || []).push(s); });
+  for (const g of Object.values(by)) {
+    if (g.length < 3) continue;
+    const same = {};
+    for (const s of g) { try { const d = new Uint8Array(await crypto.subtle.digest('SHA-256', await s.file.slice(s.apic.off, s.apic.off + s.apic.len).arrayBuffer())); const k = d.join(); (same[k] = same[k] || []).push(s); } catch (e) {} }
+    for (const l of Object.values(same)) if (new Set(l.map(s => s.artist === UNKNOWN ? s.id : s.artist)).size >= 3) l.forEach(s => hit.add(s.id));
+  }
+  dullCovers = hit;
+}
+const noCover = s => !s.found && (!s.apic || dullCovers.has(s.id));
+
+// the phone's search words and matching rules
+const JUNK = ['official music video', 'official lyric video', 'official video', 'official audio', 'official visualizer', 'official visualiser', 'music video', 'lyric video', 'lyrics video', 'with lyrics', 'lyrics', 'lyric', 'official', 'audio', 'video', 'visualizer', 'visualiser', 'full version', 'full song', 'hd', 'hq', '4k', '8d audio', '12d audio', 'remastered', 'remaster', 'mv', 'topic', 'free download', 'explicit', 'clean'];
+function searchWords(s) {
+  let q = (s.title || cleanName(s.file.name)).replace(/\[[^\]]*\]|\([^)]*\)|【[^】]*】/g, ' ').replace(/[「」『』]/g, ' ').replace(/(^|\s)(ft\.?|feat\.?|featuring|prod\.?)\s.*$/i, ' ').replace(/[_|~•·#@*"“”]/g, ' ');
+  q = ' ' + q.toLowerCase().replace(/\s+/g, ' ') + ' '; for (const j of JUNK) q = q.split(' ' + j + ' ').join(' ');
+  q = q.replace(/\s+/g, ' ').trim();
+  if (s.artist !== UNKNOWN && !q.includes(s.artist.toLowerCase())) q = s.artist + ' ' + q;
+  return q.slice(0, 90).trim();
+}
+const words = x => new Set(String(x || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1 || /^\d$/.test(w)));
+function scoreMatch(m, s) {
+  const have = words(s.title + ' ' + s.file.name + ' ' + (s.artist === UNKNOWN ? '' : s.artist)), tw = [...words(m.title.replace(/\(.*?\)|\[.*?\]/g, ' '))], aw = [...words(m.artist)];
+  const tf = tw.length ? tw.filter(w => have.has(w)).length / tw.length : 0, af = aw.length ? aw.filter(w => have.has(w)).length / aw.length : 0, mine = words(s.artist);
+  m.score = tf * 2 + af; m.sure = tf >= 0.75 && (af >= 0.5 || (s.artist !== UNKNOWN && aw.length > 0 && aw.every(w => mine.has(w))));
+  return m;
+}
+async function searchSong(s, q) {
+  const d = await deezer('search?limit=10&q=' + encodeURIComponent(q || searchWords(s))), seen = new Set(), out = [];
+  for (const o of d.data || []) {
+    const m = { title: o.title || '', artist: (o.artist || {}).name || '', album: (o.album || {}).title || '', art: web((o.album || {}).cover_big), small: web((o.album || {}).cover_medium) }, k = (m.title + '|' + m.artist).toLowerCase();
+    if (!m.title || !m.artist || seen.has(k)) continue; seen.add(k); out.push(scoreMatch(m, s));
+  }
+  return out.sort((a, b) => b.score - a.score);
+}
+async function useMatch(s, m, fixName) {
+  const e = edits[s.id] = edits[s.id] || {};
+  if (fixName) s.title = e.t = m.title; s.artist = e.a = m.artist;
+  if (m.art) {
+    e.c = m.art; s.found = m.art;
+    try { const r = await fetch(m.art, { credentials: 'omit', referrerPolicy: 'no-referrer' }), b = await r.blob(); if (r.ok && /^image\//.test(b.type)) { await idbSet('cov:' + s.id, b); s.found = URL.createObjectURL(b); } } catch (x) {} // no saved copy: shown from the internet
+  }
+}
+async function inTurn(list, n, fn) { const q = list.slice(); await Promise.all(Array.from({ length: n }, async () => { while (q.length) await fn(q.shift()); })); }
+
+function findOne(s, q) {
+  q = q || searchWords(s);
+  const v = dialog(`<h3>Find cover &amp; creator</h3><p>${esc(s.title)}</p><input class="field" id="fQ" value="${esc(q)}" aria-label="Search words"><label class="set"><input type="checkbox" id="fN" checked><span>Also use its proper song name</span></label><div id="fL" class="scr" style="max-height:44vh"><div class="empty" style="padding:20px">Looking…</div></div>`);
+  const L = v.querySelector('#fL'), go = async words => {
+    let r; try { r = await searchSong(s, words); } catch (e) { L.innerHTML = '<div class="empty" style="padding:20px">Could not reach the music site. Try again in a moment.</div>'; return; }
+    L.innerHTML = r.map((m, i) => `<button class="opt ${i === 0 && m.sure ? 'on' : ''}" data-m="${i}"><img src="${esc(m.small)}" width="48" height="48" alt="" style="border-radius:8px;flex:none"><span style="min-width:0"><b>${esc(m.title)}</b><small style="display:block;color:var(--mute)">${esc(m.artist)} · ${esc(m.album)}${i === 0 && m.sure ? ' · best match' : ''}</small></span></button>`).join('') || '<div class="empty" style="padding:20px">Nothing found. Try other words.</div>';
+    L.onclick = async e => { const b = e.target.closest('[data-m]'); if (!b) return; const fix = v.querySelector('#fN').checked; v.remove(); await useMatch(s, r[+b.dataset.m], fix); saveEdits(); render(); toast('Added the cover and creator ✓'); };
+  };
+  v.querySelector('#fQ').onkeydown = e => { if (e.key === 'Enter') go(e.target.value.trim() || q); };
+  go(q);
+}
+function editSong(s) {
+  dialog(`<h3>Edit song</h3><label>Name<input class="field" id="eT" value="${esc(s.title)}"></label><label>Creator<input class="field" id="eA" value="${esc(s.artist === UNKNOWN ? '' : s.artist)}"></label><div class="btns"><button class="pill" id="eR">Undo all changes</button><button class="pill fill" id="eS">Save</button></div>`, v => {
+    v.querySelector('#eS').onclick = () => { const e = edits[s.id] = edits[s.id] || {}, t = v.querySelector('#eT').value.trim(), a = v.querySelector('#eA').value.trim(); if (t) s.title = e.t = t; s.artist = a || UNKNOWN; e.a = s.artist; saveEdits(); v.remove(); render(); };
+    v.querySelector('#eR').onclick = async () => { const e = edits[s.id], tg = await readTags(s.file); if (e && e.d) edits[s.id] = { d: e.d }; else delete edits[s.id]; saveEdits(); await idbSet('cov:' + s.id, null); s.found = null; s.title = tg.TIT2 || cleanName(s.file.name); s.artist = realArtist(tg.TPE1); v.remove(); render(); };
+  });
+}
+async function findAll() {
+  if (!songs.length) { toast('Open your music folder first'); return; }
+  let stop = false; const v = dialog('<h3>Find covers &amp; creators</h3><p id="aM" role="status">Checking which songs need something…</p><div class="prog" style="max-width:none"><i id="aB"></i></div><div id="aL"></div>'), M = v.querySelector('#aM'), L = v.querySelector('#aL');
+  v.addEventListener('click', e => { if (e.target === v) stop = true; });
+  await findDull();
+  const need = songs.filter(s => s.artist === UNKNOWN || noCover(s));
+  M.textContent = `${need.length} of your ${songs.length} songs have no creator or no real cover.`;
+  L.innerHTML = `<div class="btns"><button class="pill" id="aAll">Check all ${songs.length}</button>${need.length ? `<button class="pill fill" id="aGo">Look up ${need.length}</button>` : ''}</div>`;
+  const run = async list => {
+    L.innerHTML = '<div class="btns"><button class="pill" id="aX">Stop and show results</button></div>'; let enough = false, n = 0, bad = 0; const hits = [];
+    v.querySelector('#aX').onclick = () => { enough = true; };
+    await inTurn(list, 3, async s => {
+      if (stop || enough) return;
+      try { const b = (await searchSong(s))[0]; if (b && b.score >= 1.2) hits.push([s, b]); } catch (e) { bad++; }
+      n++; M.textContent = `Looking up ${n} of ${list.length}: ${s.title}`; v.querySelector('#aB').style.width = n / list.length * 100 + '%';
+      await new Promise(r => setTimeout(r, 250));
+    });
+    if (stop) return;
+    if (bad && bad === n) { M.textContent = 'Could not reach the music site. Check your internet and try again.'; L.innerHTML = ''; return; }
+    hits.sort((a, b) => b[1].sure - a[1].sure || a[0].title.localeCompare(b[0].title));
+    M.textContent = `Found ${hits.length} of ${n}. Ticked ones look right. Check them, untick any that are wrong, then press Add.${bad ? ` ${bad} couldn't be looked up.` : ''}`;
+    L.innerHTML = `<label class="set"><input type="checkbox" id="aN" checked><span>Also use their proper song names</span></label><div class="scr" style="max-height:44vh">${hits.map((h, i) => `<label class="set"><input type="checkbox" data-i="${i}" ${h[1].sure ? 'checked' : ''}><img src="${esc(h[1].small)}" loading="lazy" width="40" height="40" alt="" style="border-radius:6px;flex:none"><span style="min-width:0">${esc(h[0].title)}<small>→ ${esc(h[1].title)} · ${esc(h[1].artist)}</small></span></label>`).join('')}</div><div class="btns" style="margin-top:10px"><button class="pill fill" id="aAdd">Add</button></div>`;
+    L.querySelector('#aAdd').onclick = async () => {
+      const pick = [...L.querySelectorAll('[data-i]:checked')].map(c => hits[+c.dataset.i]), fix = L.querySelector('#aN').checked; let k = 0; L.innerHTML = '';
+      await inTurn(pick, 4, async h => { await useMatch(h[0], h[1], fix); M.textContent = `Adding ${++k} of ${pick.length}…`; });
+      saveEdits(); v.remove(); render(); toast(`Added covers and creators to ${pick.length} song${pick.length === 1 ? '' : 's'} ✓`);
+    };
+  };
+  L.querySelector('#aAll').onclick = () => run(songs.slice()); if (need.length) L.querySelector('#aGo').onclick = () => run(need);
+}
+
+// ---------- auto-organize: the phone's style rules ----------
+const hasAny = (x, l) => l.some(w => x.includes(w));
+function fromGenre(g) {
+  g = String(g || '').toLowerCase(); if (!g.trim()) return null;
+  for (const [st, ...w] of [['Anime, Games & Soundtracks', 'soundtrack', 'anime', 'video game', 'game music', 'vocaloid', 'films/games'], ['Slowed, Hardstyle & Edits', 'phonk', 'hardstyle', 'nightcore', 'slowed'], ['Metal', 'metal', 'core', 'grind', 'thrash', 'doom', 'djent'], ['Dreamy & Shoegaze', 'shoegaze', 'dream', 'ambient', 'slowcore', 'lo-fi', 'lofi'], ['Goth & Darkwave', 'goth', 'darkwave', 'industrial', 'post-punk', 'ebm', 'coldwave', 'witch house'], ['Rap & Hip-Hop', 'hip hop', 'hip-hop', 'hiphop', 'rap', 'trap', 'drill', 'grime'], ['Soul, Funk & Chill', 'soul', 'funk', 'r&b', 'rnb', 'jazz', 'disco', 'city pop', 'chill', 'blues', 'gospel'], ['Espanol', 'latin', 'reggaeton', 'espa', 'flamenco', 'salsa', 'bachata', 'urbano', 'cumbia'], ['Indie & Alternative', 'indie', 'alternative', 'emo', 'bedroom', 'singer/songwriter', 'singer-songwriter', 'singer & songwriter'], ['Pop & Dance', 'pop', 'dance', 'edm', 'house', 'electro', 'techno', 'dubstep', 'trance', 'drum & bass', 'drum and bass'], ['Rock', 'rock', 'punk', 'grunge'], ['International & Classics', 'classical', 'world', 'folk', 'oldies', 'greek', 'laiko', 'rebetiko', 'country', 'reggae', 'opera', 'instrumental']]) if (hasAny(g, w)) return st;
+  return null;
+}
+function knownStyles() {
+  const k = {}; songs.forEach(s => { if (s.artist !== UNKNOWN && s.folder !== 'Not sure' && STYLES.includes(s.folder)) { const a = s.artist.toLowerCase().trim(); k[a] = k[a] || {}; k[a][s.folder] = (k[a][s.folder] || 0) + 1; } }); return k;
+}
+function guessStyle(title, file, artist, genre, known) {
+  const a = (artist || '').toLowerCase().trim(), x = (title + ' ' + file).toLowerCase();
+  if (hasAny(x, ['slowed', 'sped up', 'speed up', 'nightcore', 'hardstyle', 'bass boost', 'reverb', 'phonk', 'mashup', '8d audio', 'looped', 'tiktok'])) return 'Slowed, Hardstyle & Edits';
+  if (a && artist !== UNKNOWN && known[a]) return Object.entries(known[a]).sort((p, q) => q[1] - p[1])[0][0];
+  if (hasAny(x, [' ost', 'soundtrack', 'anime', 'opening', 'undertale', 'deltarune', 'persona', 'hololive', 'minecraft', 'sonic', 'pokemon', 'zelda', 'fnaf', 'fnf', 'friday night funkin', 'ultrakill', 'jojo', 'evangelion'])) return 'Anime, Games & Soundtracks';
+  return fromGenre(genre) || (hasAny((genre || '').toLowerCase() + ' ' + x, ['remix', ' edit', '(edit']) ? 'Slowed, Hardstyle & Edits' : 'Not sure');
+}
+const genreCache = store.get('genres', {});
+/** What this creator plays: their most popular songs' albums on Deezer, only for the exact same name. */
+async function artistStyle(artist) {
+  if (!artist || artist === UNKNOWN) return null; const k = norm(artist); if (!k) return null; if (k in genreCache) return genreCache[k];
+  const a = ((await deezer('search/artist?limit=5&q=' + encodeURIComponent(artist))).data || []).find(x => norm(x.name) === k), n = {}; let st = null;
+  if (a) {
+    const ids = [...new Set(((await deezer('artist/' + a.id + '/top?limit=6')).data || []).map(t => t.album && t.album.id).filter(Boolean))].slice(0, 3);
+    for (const id of ids) for (const g of (((await deezer('album/' + id)).genres || {}).data || []).slice(0, 2)) { const s = fromGenre(g.name); if (s) n[s] = (n[s] || 0) + 1; }
+    st = (Object.entries(n).sort((p, q) => q[1] - p[1])[0] || [null])[0];
+  }
+  genreCache[k] = st; store.set('genres', genreCache); return st;
+}
+async function styleFor(title, file, artist, genre, known) {
+  const st = guessStyle(title, file, artist, genre, known); if (st !== 'Not sure') return st;
+  // "Creator - Song" in the name helps when the creator isn't filled in
+  const m = /^(.{2,40}?)\s+-\s+/.exec(file.replace(/\.\w+$/, ''));
+  for (const a of [artist, m && m[1]]) { try { const s = await artistStyle(a); if (s) return s; } catch (e) {} }
+  return 'Not sure';
+}
+async function dirAt(parts, create) { let d = dirHandle; for (const p of parts) d = await d.getDirectoryHandle(p, { create: !!create }); return d; }
+async function sameBytes(a, b) { if (a.size !== b.size) return false; const h = async f => new Uint8Array(await crypto.subtle.digest('SHA-256', await f.arrayBuffer())).join(); return await h(a) === await h(b); }
+/** Moves one song: copy, check that the copy is identical, and only then remove the old one. */
+async function moveSong(s, to) {
+  const from = s.id.split('/'), name = from.pop(), dest = to.split('/'); dest.pop();
+  const src = await dirAt(from), dst = await dirAt(dest, true);
+  try { await dst.getFileHandle(name); throw new Error('exists'); } catch (e) { if (e.name !== 'NotFoundError') throw e; }
+  const f = await (await src.getFileHandle(name)).getFile(), h = await dst.getFileHandle(name, { create: true });
+  try { const w = await h.createWritable(); await w.write(f); await w.close(); if (!await sameBytes(f, await h.getFile())) throw new Error('copy'); }
+  catch (e) { try { await dst.removeEntry(name); } catch (x) {} throw e; }
+  await src.removeEntry(name);
+  await renamed(s, to);
+}
+async function renamed(s, to) { // favourites, albums, listening stats, lyrics and covers follow the song
+  const old = s.id, sw = x => x === old ? to : x;
+  favs = new Set([...favs].map(sw)); albums.forEach(a => { a.ids = a.ids.map(sw); }); store.set('recent', store.get('recent', []).map(sw)); if (store.get('last', '') === old) store.set('last', to);
+  for (const m of Object.values(stats)) if (m[old]) { m[to] = m[old]; delete m[old]; } statDirty = true;
+  edits[to] = { ...(edits[old] || {}), d: s.added }; delete edits[old];
+  for (const k of ['lyr:', 'cov:']) { const v = await idbGet(k + old); if (v != null) { await idbSet(k + to, v); await idbSet(k + old, null); } }
+  s.id = to;
+}
+async function moveAll(list, M) { // list: [song, new place]
+  if (await dirHandle.requestPermission({ mode: 'readwrite' }) !== 'granted') { M.textContent = "My Music isn't allowed to move songs in your folder. Try again and choose Allow."; return null; }
+  const done = []; let same = 0, bad = 0, busy = 0;
+  for (let i = 0; i < list.length; i++) {
+    const [s, to] = list[i]; M.textContent = `Moving ${i + 1} of ${list.length}: ${s.title}`;
+    if (s === cur()) { busy++; continue; } // it's loaded in the player
+    const old = s.id; try { await moveSong(s, to); done.push([to, old]); } catch (e) { if (e.message === 'exists') same++; else bad++; }
+    if (i % 10 === 9) keepMoves();
+  }
+  function keepMoves() { saveFavs(); saveAlbums(); saveEdits(); statSave(); }
+  keepMoves(); await scanHandle(dirHandle);
+  return { done, note: (busy ? ' The song in the player was left where it is.' : '') + (same ? ` ${same} already had a song with the same name there, so I left them.` : '') + (bad ? ` ${bad} couldn't be moved.` : '') };
+}
+async function organize() {
+  if (!songs.length) { toast('Open your music folder first'); return; }
+  if (!dirHandle) { toast("This browser can't move files. Open My Music in Chrome or Edge."); return; }
+  const base = stylesAt(), at = st => [...base, st].join('/') + '/', undo = store.get('lastSort', null);
+  const todo = songs.filter(s => s.folder === 'Not sure' || !STYLES.includes(s.folder)), known = knownStyles(); let stop = false;
+  const v = dialog('<h3>Auto-organize</h3><p id="oM" role="status"></p><div class="prog" style="max-width:none"><i id="oB"></i></div><div id="oL"></div>'), M = v.querySelector('#oM'), L = v.querySelector('#oL');
+  v.addEventListener('click', e => { if (e.target === v) stop = true; });
+  const undoBtn = () => { if (!store.get('lastSort', null)) return; L.insertAdjacentHTML('beforeend', '<button class="opt" id="oU">↶ Undo the last sort</button>'); L.querySelector('#oU').onclick = async () => { const u = store.get('lastSort', []).map(m => [byId.get(m[0]), m[1]]).filter(m => m[0]); L.innerHTML = ''; const r = await moveAll(u, M); if (r) { store.set('lastSort', null); M.textContent = `Put ${r.done.length} back.` + r.note; } }; };
+  if (!todo.length) { M.textContent = 'Everything is already sorted into style folders.'; undoBtn(); return; }
+  const plan = []; let n = 0;
+  await inTurn(todo, 3, async s => { if (stop) return; M.textContent = `Working out the style of ${++n} of ${todo.length}…`; v.querySelector('#oB').style.width = n / todo.length * 100 + '%'; plan.push([s, await styleFor(s.title, s.file.name, s.artist, s.genre, known)]); });
+  if (stop) return;
+  const show = plan.filter(p => p[1] !== 'Not sure' || p[0].folder !== 'Not sure').sort((a, b) => a[1].localeCompare(b[1])), left = plan.length - show.length;
+  M.textContent = show.length ? `I worked out ${show.length}.${left ? ` ${left} stay in Not sure. Find covers & creators first can help with those.` : ''} Untick any you don't want moved, or pick another style.` : `I couldn't work out a style for the ${left} songs in Not sure. Run Find covers & creators first, then try again.`;
+  if (!show.length) { undoBtn(); return; }
+  L.innerHTML = `<div class="scr" style="max-height:46vh">${show.map((p, i) => `<div class="orow"><input type="checkbox" data-i="${i}" checked aria-label="Move ${esc(p[0].title)}"><span class="t">${esc(p[0].title)}<small>${esc(p[0].artist)}</small></span><select data-s="${i}" aria-label="Style">${STYLES.map(x => `<option ${x === p[1] ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`).join('')}</div><div class="btns" style="margin-top:10px"><button class="pill fill" id="oG">Sort them</button></div>`; undoBtn();
+  L.querySelector('#oG').onclick = async () => {
+    const mv = [...L.querySelectorAll('[data-i]:checked')].map(c => { const s = show[+c.dataset.i][0]; return [s, at(L.querySelector(`[data-s="${c.dataset.i}"]`).value) + s.id.split('/').pop()]; }).filter(m => m[0].id !== m[1]);
+    L.innerHTML = ''; const r = await moveAll(mv, M); if (!r) return;
+    if (r.done.length) store.set('lastSort', r.done);
+    M.textContent = `Sorted ${r.done.length} song${r.done.length === 1 ? '' : 's'} into style folders.` + r.note; undoBtn();
+  };
+}
+/** New songs from the phone: fill in the cover and creator when the match is certain. */
+async function fillNew(paths) {
+  await findDull(); let n = 0;
+  await inTurn(paths.map(p => byId.get(p)).filter(s => s && (s.artist === UNKNOWN || noCover(s))), 3, async s => { try { const m = (await searchSong(s))[0]; if (m && m.sure) { await useMatch(s, m, true); n++; } } catch (e) {} });
+  if (n) { saveEdits(); if (!document.querySelector('.veil') && mode !== 'game') render(); toast(`Added covers and creators to ${n} new song${n === 1 ? '' : 's'} ✓`); }
+}
+
 // ---------- check my files: new songs from your phone, over your own Wi-Fi ----------
 const KEYABC = '0123456789ABCDEFGHJKMNPQRSTVWXYZ', PORT = 47800;
 let link = store.get('phone', null), syncing = false; // { ip, k, id, name }
@@ -1611,9 +1827,9 @@ async function phoneList() {
 const fileKey = n => n.normalize('NFC').toLowerCase().trim();
 const safeName = (n, f) => String(n || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').replace(/^\.+/, '').slice(0, 200) || f;
 /** Where the style folders are inside the folder you opened ("" if they are right there). */
-function stylesAt(style) {
+function stylesAt() {
   const at = {};
-  for (const s of songs) { const p = s.id.split('/'); p.pop(); const f = p.pop(); if (f === undefined) continue; const b = p.join('/'); at[b] = (at[b] || 0) + (f === style ? 1000 : 1); }
+  for (const s of songs) { const p = s.id.split('/'); p.pop(); const f = p.pop(); if (f === undefined) continue; const b = p.join('/'); at[b] = (at[b] || 0) + (STYLES.includes(f) ? 1000 : 1); }
   const b = Object.entries(at).sort((x, y) => y[1] - x[1])[0]; return b && b[0] ? b[0].split('/') : [];
 }
 function askKey(msg) {
@@ -1626,11 +1842,22 @@ function askKey(msg) {
     i.focus(); i.onkeydown = e => { if (e.key === 'Enter') go(); }; v.querySelector('#kOk').onclick = go;
   });
 }
+/** Hearts from the phone. Only ones that are new since last time, so a heart you take off on the laptop stays off. */
+function phoneFavs(theirs) {
+  if (!theirs.length || !theirs.some(t => 'fav' in t)) return -1; // the phone's app is older than 4.5
+  const at = new Map(songs.map(s => [fileKey(s.file.name), s.id])), seen = new Set(store.get('phoneFavs', [])), now = [...seen]; let n = 0;
+  for (const t of theirs.filter(t => t.fav > 0).sort((a, b) => a.fav - b.fav)) {
+    const k = fileKey(safeName(t.name, '')), id = at.get(k) || at.get(k.replace(/ \(\d+\)(\.\w+)$/, '$1'));
+    if (!id || seen.has(k)) continue; // not on the laptop (yet): try again next time
+    now.push(k); if (!favs.has(id)) { favs.add(id); n++; }
+  }
+  store.set('phoneFavs', now); if (n) saveFavs(); return n;
+}
 async function checkFiles() {
   if (syncing) return;
   if (!dirHandle || !songs.length) { toast('Open your music folder first'); return; }
   if (!link) { askKey(); return; }
-  syncing = true; let stopped = false, added = [], failed = 0, skipped = 0;
+  syncing = true; let stopped = false, added = [], failed = 0, skipped = 0, all = null, told = '';
   const v = dialog('<h3>Check my files</h3><p id="sMsg" role="status"></p><div class="prog" style="max-width:none"><i id="sBar"></i></div><div class="scr" id="sList" style="max-height:32vh;font-size:13px"></div><div class="btns" style="margin-top:12px"><button class="pill" id="sKey" hidden>Type a new key</button><button class="pill" id="sX">Stop</button></div>');
   const say = m => { v.querySelector('#sMsg').textContent = m; }, bar = p => { v.querySelector('#sBar').style.width = p + '%'; };
   const stop = new AbortController();
@@ -1641,7 +1868,7 @@ async function checkFiles() {
     say('Asking for permission to add songs to your music folder…');
     if (await dirHandle.requestPermission({ mode: 'readwrite' }) !== 'granted') throw new Error('folder');
     say(`Looking for ${link.name || 'your phone'} on your Wi-Fi…`);
-    const theirs = await phoneList(), have = new Map();
+    const theirs = all = await phoneList(), have = new Map(), base = stylesAt(), known = knownStyles();
     songs.forEach(s => have.set(fileKey(s.file.name), s.file.size));
     const fresh = [];
     for (const t of theirs) {
@@ -1651,29 +1878,35 @@ async function checkFiles() {
       have.set(k, t.size); fresh.push({ ...t, name });
     }
     for (let i = 0; i < fresh.length && !stopped; i++) {
-      const t = fresh[i], style = safeName(t.style, 'Not sure');
+      const t = fresh[i]; let style = safeName(t.style, 'Not sure');
       say(`Adding ${i + 1} of ${fresh.length}: ${t.name}`); bar(i / fresh.length * 100);
       let w = null;
       try {
-        let d = dirHandle; for (const f of [...stylesAt(style), style]) d = await d.getDirectoryHandle(f, { create: true });
-        try { await d.getFileHandle(t.name); continue; } catch (e) { if (e.name !== 'NotFoundError') throw e; } // never write over a song
         const r = await fetch(`http://${link.ip}:${PORT}/song?id=${t.id}&k=${link.k}`, { cache: 'no-store', credentials: 'omit', signal: stop.signal });
         if (!r.ok) throw new Error('song');
         const blob = await r.blob(); if (!blob.size || (t.size > 0 && blob.size !== t.size)) throw new Error('cut off'); // only whole songs are kept
+        if (style === 'Not sure' || !STYLES.includes(style)) { const tg = /\.mp3$/i.test(t.name) ? await readTags(blob) : {}; style = await styleFor(tg.TIT2 || '', t.name, realArtist(tg.TPE1), '', known); }
+        let d = dirHandle; for (const f of [...base, style]) d = await d.getDirectoryHandle(f, { create: true });
+        try { await d.getFileHandle(t.name); continue; } catch (e) { if (e.name !== 'NotFoundError') throw e; } // never write over a song
         w = await (await d.getFileHandle(t.name, { create: true })).createWritable();
-        await w.write(blob); await w.close(); added.push(t);
+        await w.write(blob); await w.close(); added.push([...base, style, t.name].join('/'));
         const l = v.querySelector('#sList'); l.insertAdjacentHTML('afterbegin', `<div>✓ ${esc(t.name.replace(/\.\w+$/, ''))} <span style="color:var(--mute)">→ ${esc(style)}</span></div>`);
       } catch (e) { if (w) try { await w.abort(); } catch (x) {} if (stopped) break; failed++; }
     }
     bar(100);
-    say((added.length ? `Added ${added.length} new song${added.length === 1 ? '' : 's'} from ${link.name}, sorted into style folders.` : failed ? '' : stopped ? 'Stopped. Nothing was added.' : `Your laptop already has every song from ${link.name}.`) + (failed ? ` ${failed} couldn't be copied. Press Check my files to try again.` : ''));
+    say(told = (added.length ? `Added ${added.length} new song${added.length === 1 ? '' : 's'} from ${link.name}, sorted into style folders.` : failed ? '' : stopped ? 'Stopped. Nothing was added.' : `Your laptop already has every song from ${link.name}.`) + (failed ? ` ${failed} couldn't be copied. Press Check my files to try again.` : ''));
   } catch (e) {
     const m = { folder: "My Music isn't allowed to add songs to your folder. Press Check my files again and choose Allow.", key: "The key doesn't match your phone.", wait: 'Too many wrong keys. Wait a minute and try again.' }[e.message];
     say(m || "Can't reach your phone. Check that both are on the same Wi-Fi and that My Music is open on the phone, then turn on Let my laptop get my songs in its Settings (it turns itself off after 10 minutes). If your browser asks to connect to devices on your network, choose Allow.");
     if (!m || e.message === 'key') v.querySelector('#sKey').hidden = false;
   }
-  syncing = false; v.querySelector('#sX').textContent = 'Close';
   if (added.length) await scanHandle(dirHandle);
+  if (all) {
+    const f = phoneFavs(all); if (told) say(told + (f > 0 ? ` Added ${f} favorite${f === 1 ? '' : 's'} from your phone ♥` : f < 0 && all.length ? ' To bring your favorites too, update My Music on your phone to 4.5.' : ''));
+    if (f > 0) render();
+  }
+  syncing = false; v.querySelector('#sX').textContent = 'Close';
+  if (added.length) fillNew(added);
 }
 $('syncBtn').onclick = checkFiles;
 
