@@ -562,7 +562,7 @@ async function scan(entries, label) {
   $('folderName').textContent = label ? 'Folder: ' + label : '';
   const last = byId.get(store.get('last', ''));
   if (last && qi < 0) { queue = songs.slice(); qi = queue.indexOf(last); load(false); }
-  render();
+  render(); wrappedNews();
 }
 async function chooseFolder() {
   if (window.showDirectoryPicker) {
@@ -967,7 +967,7 @@ function gamesHTML() {
   const best = k => store.get('best_' + k, null);
   const g = [
     ['guess', '♪', 'Guess the Song', 'Hear a 10-second clip of one of your songs and pick the right title.', best('guess') != null ? 'Best: ' + best('guess') + ' / 10' : ''],
-    ['wrapped', '✦', 'Your Wrapped', 'DJ Byte counts down your top songs and guesses your age.', ''],
+    ['wrapped', '✦', 'Your Wrapped', 'DJ Byte counts down your top songs and guesses your age.', wrappedYear() ? 'Your ' + wrappedYear() + ' is ready!' : wrappedOpens()],
     ['chess', '♞', 'Chess', 'Play the computer, a friend next to you, or the tournament.', store.get('tourCups', 0) ? 'Trophies: ' + store.get('tourCups', 0) : ''],
     ['pet', '🐾', 'My pet', 'Feed it and play with it every day.', ''],
   ];
@@ -1031,7 +1031,7 @@ function guessGame(box, sc) {
   roundStart();
 }
 // ================= the phone's features (4.3) =================
-const VERSION = '4.6';
+const VERSION = '4.7';
 const DAY = 86400000;
 function toast(text) {
   document.querySelectorAll('.toast').forEach(x => x.remove());
@@ -1428,23 +1428,46 @@ clip2.onended = () => { clipOn = -1; if (mode === 'recs') render(); };
 // ---------- Wrapped with DJ Byte ----------
 const COMPL = { 'Rap & Hip-Hop': "You've got bars in your blood.", 'Pop & Dance': 'Pure main-character energy.', 'Rock': 'Real guitars, real feelings.', 'Metal': 'Heavy taste for a heavy hitter. My speakers are shaking with respect.', 'Indie & Alternative': 'You find the good songs before everyone else.', 'Dreamy & Shoegaze': 'You float on clouds of reverb.', 'Goth & Darkwave': 'You make midnight sound cool.', 'Soul, Funk & Chill': 'Smooth like butter.', 'Slowed, Hardstyle & Edits': 'Slowed down, sped up, remixed. You know how a song should feel.', 'Anime, Games & Soundtracks': 'Your day has boss-battle music and I respect it.', 'Espanol': '¡Qué ritmo!', 'International & Classics': 'Timeless taste.' };
 const AGES = { 'Rap & Hip-Hop': 16, 'Pop & Dance': 16, 'Slowed, Hardstyle & Edits': 15, 'Anime, Games & Soundtracks': 15, 'Metal': 19, 'Indie & Alternative': 19, 'Dreamy & Shoegaze': 18, 'Goth & Darkwave': 18, 'Espanol': 18, 'Rock': 23, 'Soul, Funk & Chill': 25, 'International & Classics': 32 };
+/** The year your Wrapped is about, or 0: it opens when the year is over, if you listened enough. */
+function wrappedYear() {
+  const y = new Date().getFullYear() - 1, r = Object.values(stats['y' + y] || {});
+  return r.some(x => x.p) && r.reduce((n, x) => n + x.ms, 0) >= 60000 ? y : 0;
+}
+function wrappedOpens() {
+  const d = new Date(), y = d.getFullYear(), n = Math.round((Date.UTC(y + 1, 0, 1) - Date.UTC(y, d.getMonth(), d.getDate())) / DAY);
+  return `Opens on 1 January ${y + 1} · ${n} day${n === 1 ? '' : 's'} to go`;
+}
+/** The message when a year is over. Shown once for each year. */
+function wrappedNews() {
+  const y = wrappedYear(); if (!y || !songs.length || store.get('wrappedTold', 0) >= y || document.querySelector('.veil') || mode === 'game') return;
+  store.set('wrappedTold', y);
+  dialog(`<h3>🎉 Your ${y} Wrapped is ready!</h3><p>Happy new year! It's DJ Byte. I listened along with you, and now I know your top songs, your top artists and maybe even your age. Want to see?</p><p>You can always find it in Games.</p><div class="btns"><button class="pill" id="wL">Later</button><button class="pill fill" id="wS">Show me</button></div>`, v => {
+    v.querySelector('#wL').onclick = () => v.remove(); v.querySelector('#wS').onclick = () => { v.remove(); openGame('wrapped'); };
+  });
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) wrappedNews(); }); // left open into the new year
 function wrappedGame(box, sc) {
   statSave();
-  const yr = new Date().getFullYear(), soFar = new Date().getMonth() < 11, m = stats['y' + yr] || {};
+  const yr = wrappedYear();
+  if (!yr) {
+    box.innerHTML = `<div class="wrap"><div class="say">🤖 I'm DJ Byte, and I'm still listening! Your ${new Date().getFullYear()} Wrapped comes out when the year is over. I'll send you a message here when it's ready.</div><div class="wmid"><h2>Not yet</h2><p>${wrappedOpens()}</p></div></div>`;
+    return;
+  }
+  const m = stats['y' + yr] || {};
   const rows = Object.keys(m).map(id => ({ id, ...stats.all[id], p: m[id].p, ms: m[id].ms })).sort((a, b) => b.p - a.p || b.ms - a.ms);
   const min = Math.floor(rows.reduce((n, r) => n + r.ms, 0) / 60000), top = rows.filter(r => r.p || r.ms > 20000).slice(0, 5), g = {}, ar = {};
   rows.forEach(r => { if (r.g && r.g !== 'Not sure') g[r.g] = (g[r.g] || 0) + r.ms; if (r.a && r.a !== 'Unknown artist') ar[r.a] = (ar[r.a] || 0) + r.ms; });
   const best = o => Object.entries(o).sort((a, b) => b[1] - a[1]), gen = best(g), art3 = best(ar).slice(0, 3);
   const S = [];
-  if (!top.length) S.push(["Hi! I'm DJ Byte. I haven't heard enough of your music on this laptop yet. Play a few songs and come back!", '<h2>Nothing yet</h2>']);
-  else {
-    S.push([`Hey, I'm DJ Byte! Here's your ${yr}${soFar ? ' so far' : ''} on this laptop.`, `<h2>Your ${yr}</h2><p>${soFar ? 'so far' : 'Wrapped'}</p>`]);
+  {
+    S.push([`Hey, I'm DJ Byte! Your ${yr} Wrapped is here. Let's look back at your year on this laptop!`, `<h2>Your ${yr}</h2><p>Wrapped</p>`]);
     S.push([min >= 120 ? `That's ${Math.floor(min / 60)} hours of good vibes.` : 'Every minute counts!', `<h2>${min.toLocaleString()}</h2><p>minutes of music</p>`]);
     if (gen.length) S.push([`${gen[0][0]}! ${COMPL[gen[0][0]] || 'Great choice.'}`, `<h2>${esc(gen[0][0])}</h2><p>${Math.round(gen[0][1] / gen.reduce((n, x) => n + x[1], 0) * 100)}% of your listening</p>`]);
     if (art3.length) S.push([`Your top artist is ${art3[0][0]}. You two are basically best friends.`, `<p>Top artists</p>${art3.map((a, i) => `<h3>${i + 1}. ${esc(a[0])}</h3>`).join('')}`]);
     for (let i = top.length - 1; i >= 0; i--) { const s = byId.get(top[i].id); S.push([i ? `Number ${i + 1}…` : 'Drumroll please… your number one song is…', `<p style="font-size:26px;font-weight:700">#${i + 1}</p>${s ? `<div class="wart">${art(s)}</div>` : ''}<h3>${esc(top[i].t)}</h3><p>${top[i].p} play${top[i].p === 1 ? '' : 's'}</p>`]); }
     const age = AGES[gen.length ? gen[0][0] : ''] || 17;
     S.push(["Now my guess. Just from the music you play, I think you're about…", `<h2>${age - 1}–${age + 1}</h2><p>years old. Just a guess for fun!</p>`]);
+    S.push([`That's your ${yr}. See you next year!`, `<h2>Bye, ${yr}!</h2>`]);
   }
   let i = 0;
   const show = () => {

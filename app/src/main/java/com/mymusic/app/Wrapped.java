@@ -47,7 +47,7 @@ import java.util.function.Supplier;
 /**
  * Your year in music, hosted by DJ Byte: a little built-in character (no internet AI) that counts down
  * your top songs, compliments your favourite genre and guesses your age from the eras of music you play.
- * It can be opened any time and always shows what it thinks of you right now.
+ * It opens when the year is over: on 1 January, with a message, and then stays open until the next one.
  */
 final class Wrapped {
     final MainActivity a;
@@ -65,7 +65,6 @@ final class Wrapped {
     Button backBtn, nextBtn;
 
     int year;
-    boolean soFar;
     long totalMs;
     final List<Stats.Row> top = new ArrayList<>();
     String topGenre;
@@ -78,11 +77,50 @@ final class Wrapped {
 
     Wrapped(MainActivity a) { this.a = a; }
 
+    // ---------- when it opens ----------
+    /** The year your Wrapped is about, or 0 if there's none yet (the year isn't over, or you hardly listened last year). */
+    static int ready(MainActivity a) {
+        if (a.stats == null) return 0;
+        long ms = 0;
+        boolean played = false;
+        for (Stats.Row r : a.stats.yearRows(Stats.year() - 1)) { ms += r.ms; played |= r.plays > 0; }
+        return played && ms >= 60000 ? Stats.year() - 1 : 0;
+    }
+
+    /** "Opens on 1 January 2027 · 3 days to go" */
+    static String opens() {
+        Calendar now = Calendar.getInstance(), jan = Calendar.getInstance();
+        for (Calendar c : new Calendar[]{now, jan}) { c.set(Calendar.HOUR_OF_DAY, 12); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0); }
+        jan.set(now.get(Calendar.YEAR) + 1, Calendar.JANUARY, 1);
+        long days = Math.round((jan.getTimeInMillis() - now.getTimeInMillis()) / 86400000.0);
+        return "Opens on 1 January " + jan.get(Calendar.YEAR) + "  ·  " + (days == 1 ? "1 day" : days + " days") + " to go";
+    }
+
+    /** The line under "Your Wrapped" in the games list. */
+    static String line(MainActivity a) {
+        int y = ready(a);
+        return y > 0 ? "Your " + y + " is ready! DJ Byte counts down your top songs and guesses your age." : opens();
+    }
+
+    static void open(MainActivity a) {
+        if (ready(a) > 0) { new Wrapped(a).show(); return; }
+        a.dialog().setTitle("DJ Byte is still listening").setMessage("Your " + Stats.year() + " Wrapped comes out when the year is over, and I'll send you a message here when it's ready. Keep playing your songs!\n\n" + opens())
+                .setPositiveButton("OK", null).show();
+    }
+
+    /** The message when a year is over. Shown once for each year. */
+    static void announce(MainActivity a) {
+        int y = ready(a);
+        if (y == 0 || a.isFinishing() || a.prefs.getInt("wrapped_told", 0) >= y) return;
+        a.prefs.edit().putInt("wrapped_told", y).apply();
+        a.dialog().setTitle("🎉 Your " + y + " Wrapped is ready!").setMessage("Happy new year! It's DJ Byte. I listened along with you all year, and now I know your top songs, your top artists and maybe even your age. Want to see?\n\nYou can always find it in Games.")
+                .setPositiveButton("Show me", (d, w) -> new Wrapped(a).show()).setNegativeButton("Later", null).show();
+    }
+
     // ---------- the numbers ----------
     void compute() {
         a.stats.save(true);
-        year = Stats.year();
-        soFar = Calendar.getInstance().get(Calendar.MONTH) < Calendar.DECEMBER;
+        year = Stats.year() - 1; // the year that just ended
         for (MainActivity.Song s : a.all) songs.put(MainActivity.editKey(s), s);
         List<Stats.Row> rows = a.stats.yearRows(year);
         Map<String, Long> g = new HashMap<>(), ar = new HashMap<>();
@@ -296,9 +334,8 @@ final class Wrapped {
             if (!a.all.isEmpty()) funFact();
             return;
         }
-        add(soFar ? "Hey, I'm DJ Byte! I've been listening along with you. Here's your " + yr + " so far, and what I think of you right now."
-                        : "Hey, I'm DJ Byte! Your " + yr + " Wrapped is here. Let's look back at your year in music!",
-                () -> bigText("Your " + yr, soFar ? "so far" : "Wrapped"), null);
+        add("Hey, I'm DJ Byte! Your " + yr + " Wrapped is here. Let's look back at your year in music!",
+                () -> bigText("Your " + yr, "Wrapped"), null);
 
         long min = totalMs / 60000, hours = min / 60;
         String extra = hours >= 48 ? " That's more than " + (hours / 24) + " whole days of music!"
@@ -331,7 +368,7 @@ final class Wrapped {
         }
 
         add("Now my guess. Just from the music you play, I think you're about…", this::ageView, null);
-        add("That's your " + yr + (soFar ? " so far. Keep listening and I'll keep updating what I think of you!" : ". What a year! See you next year."),
+        add("That's your " + yr + ". What a year! See you next year.",
                 this::summaryView, null);
     }
 
@@ -565,7 +602,7 @@ final class Wrapped {
         p.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         p.setTextSize(40);
         p.setColor(0xCCFFFFFF);
-        c.drawText(soFar ? "so far" : "Wrapped", 84, 230, p);
+        c.drawText("Wrapped", 84, 230, p);
         p.setColor(Color.WHITE);
         p.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         p.setTextSize(44);

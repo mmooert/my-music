@@ -549,6 +549,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     protected void onResume() {
         super.onResume();
         if (!loaded && hasPermission()) { noPermission = false; loadSongs(); }
+        else if (loaded) handler.postDelayed(() -> Wrapped.announce(this), 800); // the app stayed open into the new year
     }
 
     // ---------- find every song on the phone ----------
@@ -685,6 +686,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         scanExtraFolders();
         handler.postDelayed(this::checkNewSongs, 1200);
         handler.postDelayed(this::resortNotSure, 2500);
+        handler.postDelayed(() -> Wrapped.announce(this), 1500);
     }
 
     /** After restoring a backup (maybe from another phone): find the same songs by file name and size. */
@@ -9033,7 +9035,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         LinearLayout box = cardBox();
         box.addView(label("Games", t.ink, 20, true));
         String[][] games = {
-                {"wrapped", "Your Wrapped", "DJ Byte counts down your top songs and guesses your age"},
+                {"wrapped", "Your Wrapped", Wrapped.line(this)},
                 {"guess", "Guess the Song", "Hear a clip of one of your songs and pick the title"},
                 {"chess", "Chess", "Play a friend, the computer, or the tournament"},
                 {"pet", "My pet", "Feed it and play with it every day"},
@@ -9061,7 +9063,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             bounce(row);
             row.setOnClickListener(v -> {
                 dlg[0].dismiss();
-                if (key.equals("wrapped")) new Wrapped(this).show();
+                if (key.equals("wrapped")) Wrapped.open(this);
                 else if (key.equals("pet")) showPetCare();
                 else { if (mode != GAME) beforeGame = mode == ALBUM ? ALBUMS : mode; openGame(key); }
             });
@@ -9080,7 +9082,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         sub.setPadding(0, 0, 0, dp(10));
         box.addView(sub);
         String[][] games = {
-                {"wrapped", "Your Wrapped", "DJ Byte counts down your top songs, compliments your taste and guesses your age.", "wrapped"},
+                {"wrapped", "Your Wrapped", Wrapped.line(this), "wrapped"},
                 {"music", "Guess the Song", "Hear a short clip of one of your songs and pick the right title.", "guess"},
                 {"chess", "Chess", "Play a friend on another phone, over the internet, or on this phone.", "chess"},
                 {"pet", "My pet", "Feed your pet and play with it every day to keep your streak.", "pet"},
@@ -9118,7 +9120,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     texts.addView(st);
                 }
                 card.setOnClickListener(v -> showPetCare());
-            } else if (g[3].equals("wrapped")) card.setOnClickListener(v -> new Wrapped(this).show());
+            } else if (g[3].equals("wrapped")) card.setOnClickListener(v -> Wrapped.open(this));
             else card.setOnClickListener(v -> openGame(g[3]));
             bounce(card);
         }
