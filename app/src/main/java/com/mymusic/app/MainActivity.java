@@ -1896,6 +1896,15 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         shortC.setChecked(prefs.getBoolean("inc_short", false));
         box.addView(shortC);
 
+        TextView dot = label("·", withAlpha(t.mute, 90), 18, false); // the secret corner
+        dot.setGravity(Gravity.END);
+        dot.setPadding(dp(30), dp(4), dp(8), dp(4));
+        dot.setContentDescription("Secret code");
+        dot.setOnClickListener(v -> askSecret(() -> { if (dlg[0] != null) dlg[0].dismiss(); }));
+        LinearLayout.LayoutParams dotP = new LinearLayout.LayoutParams(-2, -2);
+        dotP.gravity = Gravity.END;
+        box.addView(dot, dotP);
+
         Button done = pill("Done", true);
         LinearLayout.LayoutParams dpm = new LinearLayout.LayoutParams(-1, dp(46));
         dpm.setMargins(0, dp(14), 0, 0);
@@ -4250,7 +4259,14 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         recMore.setPadding(dp(12), 0, dp(12), 0);
         recHead.addView(recMore, new LinearLayout.LayoutParams(-2, dp(36)));
         box.addView(recHead);
-        box.addView(label("Based on what you play most and your favorites. Tap ▶ to hear one first.", t.mute, 12, false));
+        box.addView(label("Based on what you play most and your favorites, without songs you already have. Tap ▶ to hear one first.", t.mute, 12, false));
+        if (prefs.getBoolean("gems", false)) {
+            Button gemBtn = pill("💎 Hidden gems", false);
+            gemBtn.setOnClickListener(v -> showGems());
+            LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, dp(42));
+            gp.setMargins(0, dp(8), 0, dp(4));
+            box.addView(gemBtn, gp);
+        }
         final LinearLayout recBox = new LinearLayout(this);
         recBox.setOrientation(LinearLayout.VERTICAL);
         box.addView(recBox);
@@ -4313,8 +4329,8 @@ public class MainActivity extends Activity implements PlaybackService.Controller
             recs = null;
             showRecs.run();
             final List<Song> seeds = recSeeds();
-            final Set<String> mine = new HashSet<>();
-            for (Song x : all) { String k = norm(x.title); if (k.length() >= 4) mine.add(k); }
+            final Picks.Library mine = myLibrary();
+            final Set<String> shown = recShown();
             pool.execute(() -> {
                 List<Converter.Hit> out = new ArrayList<>();
                 String err = null;
@@ -4329,19 +4345,18 @@ public class MainActivity extends Activity implements PlaybackService.Controller
                     } catch (Throwable e) { err = Converter.friendly(e); }
                 }
                 // take turns from each list, so the picks are a mix
-                for (int round = 0; round < 8 && out.size() < 15; round++)
+                for (int round = 0; round < 25 && out.size() < 15; round++)
                     for (List<Converter.Hit> l : lists) {
                         if (round >= l.size() || out.size() >= 15) continue;
                         Converter.Hit h = l.get(round);
                         if (!seen.add(h.url) || h.seconds < 60 || h.seconds > 600) continue;
-                        String nt = norm(h.title);
-                        boolean have = false;
-                        for (String k : mine) if (nt.contains(k)) { have = true; break; }
-                        if (!have) out.add(h);
+                        // not one you have, and not one it already showed you
+                        if (!mine.has(h.title, h.uploader) && shown.add(Picks.key(h.title, h.uploader))) out.add(h);
                     }
                 final String fe = err;
                 handler.post(() -> {
                     recs = out;
+                    saveRecShown(shown);
                     recsMsg = !out.isEmpty() ? "" : seeds.isEmpty() ? "Play some songs first, then picks will show up here."
                             : fe != null ? fe : "No new picks right now. Tap New picks to try again.";
                     if (convertUi != null) showRecs.run();
@@ -4499,6 +4514,156 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     /** Recommended songs (null = still looking). */
     List<Converter.Hit> recs = null;
     String recsMsg = "";
+
+    Picks.Library myLibrary() {
+        Picks.Library l = new Picks.Library();
+        for (Song x : all) l.add(x.title, x.path != null ? new File(x.path).getName() : x.name, x.artist);
+        return l;
+    }
+
+    /** The last few hundred picks it showed, so they don't come back. */
+    Set<String> recShown() {
+        Set<String> s = new java.util.LinkedHashSet<>();
+        for (String k : prefs.getString("rec_shown", "").split("\n")) if (!k.isEmpty()) s.add(k);
+        return s;
+    }
+
+    void saveRecShown(Set<String> s) {
+        List<String> l = new ArrayList<>(s);
+        prefs.edit().putString("rec_shown", TextUtils.join("\n", l.subList(Math.max(0, l.size() - 600), l.size()))).apply();
+    }
+
+    // ---------- hidden gems (unlocked with the secret code in Settings) ----------
+    void askSecret(Runnable unlocked) {
+        EditText in = new EditText(this);
+        in.setSingleLine(true);
+        in.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        in.setHint("Secret code");
+        FrameLayout f = new FrameLayout(this);
+        f.setPadding(dp(20), dp(8), dp(20), 0);
+        f.addView(in);
+        dialog().setTitle("Psst…").setView(f).setPositiveButton("OK", (d, w) -> {
+            if (!Picks.isSecret(in.getText().toString())) { toast("Nope"); return; }
+            prefs.edit().putBoolean("gems", true).apply();
+            toast("💎 Hidden gems unlocked");
+            unlocked.run();
+            showGems();
+        }).setNegativeButton("Cancel", null).show();
+    }
+
+    List<Picks.Gem> gems = null; // kept while the app is open
+    MediaPlayer gemPlayer;
+
+    void stopGem() { if (gemPlayer != null) { try { gemPlayer.release(); } catch (Exception ignored) { } gemPlayer = null; } }
+
+    void showGems() {
+        final AlertDialog[] dlg = new AlertDialog[1];
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(18), dp(18), dp(10));
+        box.setBackground(round(t.card, 24));
+        box.addView(label("💎 Hidden gems", t.ink, 20, true));
+        box.addView(label("The best songs of small creators close to your taste, with 20,000 fans or fewer. ▶ plays a 30-second clip. Tap a name to look it up on YouTube.", t.mute, 13, false));
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        ScrollView sc = new ScrollView(this);
+        sc.addView(list);
+        box.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1f));
+        final Runnable[] load = new Runnable[1];
+        final String[] msg = {""};
+        final Button[] playing = new Button[1];
+        final Runnable show = () -> {
+            stopGem();
+            playing[0] = null;
+            list.removeAllViews();
+            if (gems == null || gems.isEmpty()) {
+                TextView e = label(gems == null ? "Digging for hidden gems…" : msg[0], t.mute, 14, false);
+                e.setPadding(0, dp(16), 0, dp(16));
+                list.addView(e);
+                return;
+            }
+            for (Picks.Gem g : gems) {
+                LinearLayout row = new LinearLayout(this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, dp(6), 0, dp(6));
+                Button play = pill(ic(R.drawable.ic_play), false);
+                play.setContentDescription("Listen to " + g.title);
+                play.setOnClickListener(v -> {
+                    boolean same = playing[0] == play;
+                    stopGem();
+                    if (playing[0] != null) playing[0].setText(ic(R.drawable.ic_play));
+                    playing[0] = null;
+                    if (same) return;
+                    pauseMainForPreview();
+                    stopPreview();
+                    try {
+                        MediaPlayer mp = new MediaPlayer();
+                        gemPlayer = mp;
+                        playing[0] = play;
+                        play.setText(ic(R.drawable.ic_pause));
+                        mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+                        mp.setDataSource(g.clip);
+                        mp.setOnPreparedListener(x -> { if (gemPlayer == x) x.start(); });
+                        mp.setOnCompletionListener(x -> play.setText(ic(R.drawable.ic_play)));
+                        mp.setOnErrorListener((x, what, extra) -> { toast("Couldn't play this one"); play.setText(ic(R.drawable.ic_play)); return true; });
+                        mp.prepareAsync();
+                    } catch (Exception e) { toast("Couldn't play this one"); play.setText(ic(R.drawable.ic_play)); }
+                });
+                row.addView(play, new LinearLayout.LayoutParams(dp(48), dp(44)));
+                LinearLayout texts = new LinearLayout(this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                texts.setPadding(dp(12), 0, 0, 0);
+                TextView ti = label(g.title, t.ink, 15, true);
+                ti.setMaxLines(2);
+                ti.setEllipsize(TextUtils.TruncateAt.END);
+                texts.addView(ti);
+                texts.addView(label(g.artist + "  ·  " + String.format(Locale.US, "%,d", g.fans) + " fans", t.mute, 12, false));
+                texts.setOnClickListener(v -> {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(g.artist + " " + g.title)))); }
+                    catch (Exception e) { toast("Couldn't open YouTube"); }
+                });
+                row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+                list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+        };
+        load[0] = () -> {
+            gems = null;
+            show.run();
+            final Picks.Library lib = myLibrary();
+            final Set<String> shown = recShown(), names = new java.util.LinkedHashSet<>();
+            for (int i = 0; i < 6; i++) for (Song x : recSeeds()) if (x.artist != null && !x.artist.equals("Unknown artist") && names.size() < 6) names.add(x.artist);
+            List<Song> any = new ArrayList<>(all);
+            Collections.shuffle(any, random);
+            for (Song x : any) if (names.size() < 6 && x.artist != null && !x.artist.equals("Unknown artist")) names.add(x.artist);
+            pool.execute(() -> {
+                List<Picks.Gem> out = new ArrayList<>();
+                String m = "Nothing new this time. Tap New picks to look again.";
+                try { out = Picks.gems(u -> httpGet(u), names, lib, shown, new java.util.Random()); }
+                catch (Exception e) { m = "Couldn't reach the music site. Check your internet and try again."; }
+                final List<Picks.Gem> fo = out;
+                final String fm = m;
+                handler.post(() -> { gems = fo; msg[0] = fm; saveRecShown(shown); if (dlg[0] != null && dlg[0].isShowing()) show.run(); });
+            });
+        };
+        LinearLayout btns = new LinearLayout(this);
+        btns.setPadding(0, dp(10), 0, 0);
+        Button more = pill("New picks", false);
+        more.setOnClickListener(v -> { if (gems != null) load[0].run(); });
+        btns.addView(more, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        Button close = pill("Done", true);
+        close.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); });
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        cl.setMargins(dp(8), 0, 0, 0);
+        btns.addView(close, cl);
+        box.addView(btns);
+        FrameLayout frame = new FrameLayout(this);
+        frame.addView(box, new FrameLayout.LayoutParams(-1, (int) (getResources().getDisplayMetrics().heightPixels * 0.78f)));
+        dlg[0] = new AlertDialog.Builder(this).setView(frame).create();
+        dlg[0].setOnDismissListener(d -> stopGem());
+        dlg[0].show();
+        if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        if (gems == null || gems.isEmpty()) load[0].run(); else show.run();
+    }
 
     /** Up to 3 of your songs to base picks on: most played, favorites and recently played, mixed. */
     List<Song> recSeeds() {
