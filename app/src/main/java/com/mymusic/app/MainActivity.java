@@ -4554,9 +4554,133 @@ public class MainActivity extends Activity implements PlaybackService.Controller
     }
 
     List<Picks.Gem> gems = null; // kept while the app is open
+    List<Picks.Free> freeGems = null;
     MediaPlayer gemPlayer;
+    Button gemButton; // the ▶ that is playing
 
-    void stopGem() { if (gemPlayer != null) { try { gemPlayer.release(); } catch (Exception ignored) { } gemPlayer = null; } }
+    void stopGem() {
+        if (gemPlayer != null) { try { gemPlayer.release(); } catch (Exception ignored) { } gemPlayer = null; }
+        if (gemButton != null) gemButton.setText(ic(R.drawable.ic_play));
+        gemButton = null;
+    }
+
+    void playGem(Button play, String url) {
+        boolean same = gemButton == play;
+        stopGem();
+        if (same) return;
+        pauseMainForPreview();
+        stopPreview();
+        try {
+            MediaPlayer mp = new MediaPlayer();
+            gemPlayer = mp;
+            gemButton = play;
+            play.setText(ic(R.drawable.ic_pause));
+            mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+            mp.setDataSource(url);
+            mp.setOnPreparedListener(x -> { if (gemPlayer == x) x.start(); });
+            mp.setOnCompletionListener(x -> { if (gemPlayer == x) stopGem(); });
+            mp.setOnErrorListener((x, what, extra) -> { if (gemPlayer == x) { stopGem(); toast("Couldn't play this one"); } return true; });
+            mp.prepareAsync();
+        } catch (Exception e) { stopGem(); toast("Couldn't play this one"); }
+    }
+
+    void openWeb(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception e) { toast("Couldn't open your browser"); }
+    }
+
+    /** ▶, the name and the creator, and one button at the end. */
+    LinearLayout gemRow(String title, String under, String clip, Runnable tap, Button end) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(6), 0, dp(6));
+        Button play = pill(ic(R.drawable.ic_play), false);
+        play.setContentDescription("Listen to " + title);
+        play.setOnClickListener(v -> playGem(play, clip));
+        row.addView(play, new LinearLayout.LayoutParams(dp(48), dp(44)));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(12), 0, dp(8), 0);
+        TextView ti = label(title, t.ink, 15, true);
+        ti.setMaxLines(2);
+        ti.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(ti);
+        texts.addView(label(under, t.mute, 12, false));
+        texts.setOnClickListener(v -> tap.run());
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        end.setTextSize(13);
+        end.setPadding(dp(12), 0, dp(12), 0);
+        end.setMinWidth(0); end.setMinimumWidth(0);
+        row.addView(end, new LinearLayout.LayoutParams(-2, dp(44)));
+        return row;
+    }
+
+    /** Saves a free song from its creator's own page into its style folder. The file is already an MP3, so nothing is converted. */
+    void downloadFree(Picks.Free g, Button b) {
+        if (!g.state.isEmpty()) return;
+        if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 3);
+            toast("Allow it, then tap Get again");
+            return;
+        }
+        g.state = "…";
+        b.setText(g.state);
+        final android.content.Context app = getApplicationContext();
+        pool.execute(() -> {
+            File tmp = null;
+            Converter.Result r = new Converter.Result();
+            Song s = null;
+            Match m = null;
+            Bitmap cover = null;
+            String error = null;
+            try {
+                tmp = File.createTempFile("free", ".mp3", getCacheDir());
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(g.clip).openConnection();
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(30000);
+                c.setRequestProperty("User-Agent", "MyMusic/2.10 (Android music player)");
+                try (java.io.InputStream in = c.getInputStream(); java.io.OutputStream o = new java.io.FileOutputStream(tmp)) {
+                    long all = c.getContentLengthLong() > 0 ? c.getContentLengthLong() : g.size, n = 0;
+                    byte[] buf = new byte[65536];
+                    int last = -1;
+                    for (int k; (k = in.read(buf)) > 0; ) {
+                        o.write(buf, 0, k);
+                        n += k;
+                        int pct = all > 0 ? (int) Math.min(99, n * 100 / all) : 0;
+                        if (pct != last) { last = pct; g.state = pct + "%"; handler.post(() -> { if (g.state.endsWith("%")) b.setText(g.state); }); }
+                    }
+                    if (n < 100000 || (all > 0 && n != all)) throw new java.io.IOException("cut off"); // only whole songs are kept
+                } finally { c.disconnect(); }
+                r.title = g.title;
+                r.artist = g.artist;
+                r.style = g.style;
+                r.fileName = Converter.safeFileName(g.artist + " - " + g.title) + ".mp3";
+                boolean hasCover = false;
+                android.media.MediaMetadataRetriever mr = new android.media.MediaMetadataRetriever();
+                try { mr.setDataSource(tmp.getPath()); hasCover = mr.getEmbeddedPicture() != null; } catch (Exception ignored) { }
+                finally { try { mr.release(); } catch (Exception ignored) { } }
+                if (!hasCover) cover = downloadBitmap(g.cover, 800);
+                r.uri = Converter.save(app, tmp, r);
+                s = new Song(); // its name, creator and cover are remembered by file name and size
+                s.name = r.fileName;
+                s.size = tmp.length();
+                m = new Match();
+                m.title = g.title;
+                m.artist = g.artist;
+            } catch (Exception e) { error = "Couldn't download this one. Try again."; }
+            if (tmp != null) tmp.delete();
+            final String err = error;
+            final Song fs = s;
+            final Match fm = m;
+            final Bitmap fc = cover;
+            handler.post(() -> {
+                g.state = err == null ? "✓" : "";
+                b.setText(err == null ? "✓" : "Get");
+                if (err != null) { toast(err); return; }
+                try { storeMatch(fs, fm, true, fc); } catch (Exception ignored) { }
+                converted(r);
+            });
+        });
+    }
 
     void showGems() {
         final AlertDialog[] dlg = new AlertDialog[1];
@@ -4565,7 +4689,6 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.setPadding(dp(18), dp(18), dp(18), dp(10));
         box.setBackground(round(t.card, 24));
         box.addView(label("💎 Hidden gems", t.ink, 20, true));
-        box.addView(label("The best songs of small creators close to your taste, with 20,000 fans or fewer. ▶ plays a 30-second clip. Tap a name to look it up on YouTube.", t.mute, 13, false));
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         ScrollView sc = new ScrollView(this);
@@ -4573,84 +4696,85 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         box.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1f));
         final Runnable[] load = new Runnable[1];
         final String[] msg = {""};
-        final Button[] playing = new Button[1];
-        final Runnable show = () -> {
-            stopGem();
-            playing[0] = null;
-            list.removeAllViews();
-            if (gems == null || gems.isEmpty()) {
-                TextView e = label(gems == null ? "Digging for hidden gems…" : msg[0], t.mute, 14, false);
-                e.setPadding(0, dp(16), 0, dp(16));
-                list.addView(e);
-                return;
+        final LinearLayout freeBox = new LinearLayout(this), gemBox = new LinearLayout(this); // each part shows as soon as it's found
+        freeBox.setOrientation(LinearLayout.VERTICAL);
+        gemBox.setOrientation(LinearLayout.VERTICAL);
+        TextView h1 = label("Free to download", t.ink, 17, true);
+        h1.setPadding(0, dp(10), 0, 0);
+        list.addView(h1);
+        list.addView(label("Given away by their creators. Most are rated 4–5 stars by listeners. ▶ plays the whole song, Get saves it in its style folder. Tap a name to see its page.", t.mute, 12, false));
+        list.addView(freeBox);
+        TextView h2 = label("Small creators", t.ink, 17, true);
+        h2.setPadding(0, dp(18), 0, 0);
+        list.addView(h2);
+        list.addView(label("With 20,000 fans or fewer. ▶ plays a 30-second clip. Bandcamp is where many of them sell their music, or give it away. Tap a name to look it up on YouTube.", t.mute, 12, false));
+        list.addView(gemBox);
+        final java.util.function.BiConsumer<LinearLayout, String> note = (where, x) -> {
+            TextView e = label(x, t.mute, 14, false);
+            e.setPadding(0, dp(14), 0, dp(14));
+            where.addView(e);
+        };
+        final Runnable showFree = () -> {
+            freeBox.removeAllViews();
+            if (freeGems == null) note.accept(freeBox, "Finding free songs…");
+            else if (freeGems.isEmpty()) note.accept(freeBox, "No free songs this time. Tap New picks to look again.");
+            else for (Picks.Free g : freeGems) {
+                Button get = pill(g.state.isEmpty() ? "Get" : g.state, true);
+                get.setContentDescription("Download " + g.title);
+                get.setOnClickListener(v -> downloadFree(g, get));
+                freeBox.addView(gemRow(g.title, g.artist + "  ·  " + g.licence, g.clip, () -> openWeb(g.page), get));
             }
-            for (Picks.Gem g : gems) {
-                LinearLayout row = new LinearLayout(this);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(0, dp(6), 0, dp(6));
-                Button play = pill(ic(R.drawable.ic_play), false);
-                play.setContentDescription("Listen to " + g.title);
-                play.setOnClickListener(v -> {
-                    boolean same = playing[0] == play;
-                    stopGem();
-                    if (playing[0] != null) playing[0].setText(ic(R.drawable.ic_play));
-                    playing[0] = null;
-                    if (same) return;
-                    pauseMainForPreview();
-                    stopPreview();
-                    try {
-                        MediaPlayer mp = new MediaPlayer();
-                        gemPlayer = mp;
-                        playing[0] = play;
-                        play.setText(ic(R.drawable.ic_pause));
-                        mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
-                        mp.setDataSource(g.clip);
-                        mp.setOnPreparedListener(x -> { if (gemPlayer == x) x.start(); });
-                        mp.setOnCompletionListener(x -> play.setText(ic(R.drawable.ic_play)));
-                        mp.setOnErrorListener((x, what, extra) -> { toast("Couldn't play this one"); play.setText(ic(R.drawable.ic_play)); return true; });
-                        mp.prepareAsync();
-                    } catch (Exception e) { toast("Couldn't play this one"); play.setText(ic(R.drawable.ic_play)); }
-                });
-                row.addView(play, new LinearLayout.LayoutParams(dp(48), dp(44)));
-                LinearLayout texts = new LinearLayout(this);
-                texts.setOrientation(LinearLayout.VERTICAL);
-                texts.setPadding(dp(12), 0, 0, 0);
-                TextView ti = label(g.title, t.ink, 15, true);
-                ti.setMaxLines(2);
-                ti.setEllipsize(TextUtils.TruncateAt.END);
-                texts.addView(ti);
-                texts.addView(label(g.artist + "  ·  " + String.format(Locale.US, "%,d", g.fans) + " fans", t.mute, 12, false));
-                texts.setOnClickListener(v -> {
-                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(g.artist + " " + g.title)))); }
-                    catch (Exception e) { toast("Couldn't open YouTube"); }
-                });
-                row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
-                list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        };
+        final Runnable showSmall = () -> {
+            gemBox.removeAllViews();
+            if (gems == null) note.accept(gemBox, "Digging for hidden gems…");
+            else if (gems.isEmpty()) note.accept(gemBox, msg[0].isEmpty() ? "Nothing new this time. Tap New picks to look again." : msg[0]);
+            else for (Picks.Gem g : gems) {
+                Button get = pill("Bandcamp", false);
+                get.setOnClickListener(v -> openWeb("https://bandcamp.com/search?q=" + Uri.encode(g.artist + " " + g.title)));
+                gemBox.addView(gemRow(g.title, g.artist + "  ·  " + String.format(Locale.US, "%,d", g.fans) + " fans", g.clip,
+                        () -> openWeb("https://www.youtube.com/results?search_query=" + Uri.encode(g.artist + " " + g.title)), get));
             }
         };
         load[0] = () -> {
+            stopGem();
             gems = null;
-            show.run();
+            freeGems = null;
+            showFree.run();
+            showSmall.run();
             final Picks.Library lib = myLibrary();
-            final Set<String> shown = recShown(), names = new java.util.LinkedHashSet<>();
+            final Set<String> shown = Collections.synchronizedSet(recShown()), names = new java.util.LinkedHashSet<>();
             for (int i = 0; i < 6; i++) for (Song x : recSeeds()) if (x.artist != null && !x.artist.equals("Unknown artist") && names.size() < 6) names.add(x.artist);
             List<Song> any = new ArrayList<>(all);
             Collections.shuffle(any, random);
             for (Song x : any) if (names.size() < 6 && x.artist != null && !x.artist.equals("Unknown artist")) names.add(x.artist);
-            pool.execute(() -> {
+            final Map<String, Integer> likes = new HashMap<>(); // the styles you have and play most come up most
+            for (Song x : all) {
+                String f = styleFolderOf(x);
+                if (f == null || f.isEmpty() || f.equals(Styles.NOT_SURE)) continue;
+                likes.merge(f, 1 + stats.plays(editKey(x)) * 3 + (favs.contains(x.id) ? 2 : 0), Integer::sum);
+            }
+            for (String k : new ArrayList<>(likes.keySet())) if (!java.util.Arrays.asList(STYLES).contains(k)) likes.remove(k);
+            new Thread(() -> {
+                List<Picks.Free> free = new ArrayList<>();
+                try { free = Picks.free(u -> httpGet(u), likes, lib, shown, new java.util.Random()); } catch (Exception ignored) { }
+                final List<Picks.Free> ff = free;
+                handler.post(() -> { freeGems = ff; saveRecShown(shown); if (dlg[0] != null && dlg[0].isShowing()) showFree.run(); });
+            }, "free-songs").start();
+            new Thread(() -> {
                 List<Picks.Gem> out = new ArrayList<>();
-                String m = "Nothing new this time. Tap New picks to look again.";
+                String m = "";
                 try { out = Picks.gems(u -> httpGet(u), names, lib, shown, new java.util.Random()); }
                 catch (Exception e) { m = "Couldn't reach the music site. Check your internet and try again."; }
                 final List<Picks.Gem> fo = out;
                 final String fm = m;
-                handler.post(() -> { gems = fo; msg[0] = fm; saveRecShown(shown); if (dlg[0] != null && dlg[0].isShowing()) show.run(); });
-            });
+                handler.post(() -> { gems = fo; msg[0] = fm; saveRecShown(shown); if (dlg[0] != null && dlg[0].isShowing()) showSmall.run(); });
+            }, "hidden-gems").start();
         };
         LinearLayout btns = new LinearLayout(this);
         btns.setPadding(0, dp(10), 0, 0);
         Button more = pill("New picks", false);
-        more.setOnClickListener(v -> { if (gems != null) load[0].run(); });
+        more.setOnClickListener(v -> { if (gems != null && freeGems != null) load[0].run(); });
         btns.addView(more, new LinearLayout.LayoutParams(0, dp(44), 1f));
         Button close = pill("Done", true);
         close.setOnClickListener(v -> { if (dlg[0] != null) dlg[0].dismiss(); });
@@ -4664,7 +4788,7 @@ public class MainActivity extends Activity implements PlaybackService.Controller
         dlg[0].setOnDismissListener(d -> stopGem());
         dlg[0].show();
         if (dlg[0].getWindow() != null) dlg[0].getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        if (gems == null || gems.isEmpty()) load[0].run(); else show.run();
+        if (gems == null || freeGems == null || (gems.isEmpty() && freeGems.isEmpty())) load[0].run(); else { showFree.run(); showSmall.run(); }
     }
 
     /** Up to 3 of your songs to base picks on: most played, favorites and recently played, mixed. */

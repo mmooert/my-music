@@ -186,6 +186,7 @@ canvas.snake{display:block;width:min(520px,100%,calc(100vh - 330px));aspect-rati
 .mem button.done{opacity:.55}
 .hint{color:var(--mute);text-align:center;font-size:13px}
 /* the phone's features */
+.sub{margin:-4px 0 12px;color:var(--mute);font-size:14px;max-width:720px}.lic{display:block;margin-top:4px;font-size:12px;color:var(--mute)}
 .drop{display:block;width:100%;max-width:820px;padding:44px 20px;border:2px dashed var(--mute);border-radius:20px;background:var(--card);text-align:center}.drop b{display:block;font-size:20px}.drop span{color:var(--mute)}.drop:hover,.dragging .drop{border-color:var(--ink)}body.dragging::after{content:'Drop to turn into MP3';position:fixed;inset:14px;z-index:50;display:grid;place-items:center;border:3px dashed #fff;border-radius:22px;background:rgba(0,0,0,.65);color:#fff;font:700 28px inherit;pointer-events:none}
 .job{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:center;max-width:820px;padding:10px 14px;margin-bottom:6px;border-radius:14px;background:var(--card)}.job .jn{display:flex;gap:10px;align-items:center;min-width:0;overflow-wrap:anywhere}.job .field{margin:0;height:36px;min-width:0}.job .prog{background:var(--line)}.job .prog i{background:var(--ink)}.js{font-size:13px;color:var(--mute)}.js.done{color:var(--ink)}
 .dock{position:fixed;right:18px;bottom:125px;width:340px;max-width:calc(100vw - 36px);z-index:25;background:var(--card);border-radius:18px;padding:16px;box-shadow:0 14px 44px rgba(0,0,0,.45),0 0 0 1px var(--line)}.dock p{margin:2px 0 0;font-size:13px;overflow-wrap:anywhere}.dock .prog{background:var(--line)}.dock .prog i{background:var(--ink)}.dock .pill{height:34px;background:var(--line)}
@@ -533,6 +534,10 @@ async function walk(dir, path, list) {
   }
 }
 const realArtist = a => !a || /^<?unknown( artist)?>?$/i.test(a.trim()) ? 'Unknown artist' : a;
+async function makeSong(path, folder, file) {
+  const tg = /\.mp3$/i.test(path) ? await readTags(file) : {};
+  return { id: path, folder, file, title: tg.TIT2 || cleanName(file.name), artist: realArtist(tg.TPE1), apic: tg.apic || null, cover: null, end: tg.end || 0, added: file.lastModified || 0 };
+}
 async function scan(entries, label) {
   scanning = true;
   showScanning(0, entries.length);
@@ -542,11 +547,7 @@ async function scan(entries, label) {
     while (next < entries.length) {
       const k = next++, en = entries[k];
       let file; try { file = await en.get(); } catch (e) { done++; continue; }
-      const tg = /\.mp3$/i.test(en.path) ? await readTags(file) : {};
-      out[k] = {
-        id: en.path, folder: en.folder, file,
-        title: tg.TIT2 || cleanName(file.name), artist: realArtist(tg.TPE1), apic: tg.apic || null, cover: null, end: tg.end || 0, added: file.lastModified || 0
-      };
+      out[k] = await makeSong(en.path, en.folder, file);
       if (++done % 25 === 0) showScanning(done, entries.length);
     }
   }
@@ -1031,7 +1032,7 @@ function guessGame(box, sc) {
   roundStart();
 }
 // ================= the phone's features (4.3) =================
-const VERSION = '4.7';
+const VERSION = '4.8';
 const DAY = 86400000;
 function toast(text) {
   document.querySelectorAll('.toast').forEach(x => x.remove());
@@ -1318,14 +1319,14 @@ function syncLyrics() {
 // ---------- recommended for you (Deezer, 30-second clips) ----------
 let recs = null, recMsg = '', recBusy = false; const clip2 = new Audio(); let clipOn = -1;
 /** Deezer only answers as a script, so it runs in a sealed-off frame that can't see your music or this page. */
-function deezer(path) {
+const deezer = path => sealed('https://api.deezer.com/' + path + (path.includes('?') ? '&' : '?') + 'output=jsonp&callback=cb', 10000);
+function sealed(url, ms) {
   return new Promise((res, rej) => {
     const f = document.createElement('iframe'), id = 'dz' + Math.random().toString(36).slice(2);
     f.setAttribute('sandbox', 'allow-scripts'); f.hidden = true;
-    const url = 'https://api.deezer.com/' + path + (path.includes('?') ? '&' : '?') + 'output=jsonp&callback=cb';
     const end = (fn, v) => { clearTimeout(t); removeEventListener('message', on); f.remove(); fn(v); };
-    const on = e => { if (e.source === f.contentWindow && e.data && e.data.id === id) e.data.d && !e.data.d.error ? end(res, e.data.d) : end(rej, new Error('deezer')); };
-    const t = setTimeout(() => end(rej, new Error('timeout')), 10000);
+    const on = e => { if (e.source === f.contentWindow && e.data && e.data.id === id) e.data.d && !e.data.d.error ? end(res, e.data.d) : end(rej, new Error('no answer')); };
+    const t = setTimeout(() => end(rej, new Error('timeout')), ms);
     addEventListener('message', on);
     f.srcdoc = `<script>function cb(d){parent.postMessage({id:'${id}',d:d},'*')}<\/script><script src="${esc(url)}" onerror="cb(null)"><\/script>`;
     document.body.appendChild(f);
@@ -1373,8 +1374,8 @@ const dzList = async p => (await deezer(p)).data || [];
 const findArtist = async n => { const l = await dzList('search/artist?limit=5&q=' + encodeURIComponent(n)); return l.find(a => norm(a.name) === norm(n)) || null; };
 async function loadRecs() {
   if (recBusy) return;
-  recBusy = true; stopClip(); const niche = recTab === 'gems'; if (niche) { gems = null; gemMsg = ''; } else { recs = null; recMsg = ''; } if (mode === 'recs') render();
-  let out = [], msg = ''; const names = recNames(niche ? 6 : 5); let ok = 0;
+  recBusy = true; stopClip(); const niche = recTab === 'gems'; if (niche) { gems = frees = null; gemMsg = ''; } else { recs = null; recMsg = ''; } if (mode === 'recs') render();
+  let out = [], msg = ''; const names = recNames(niche ? 6 : 5); let ok = 0; const gifts = niche ? loadFree().catch(() => null) : null;
   try {
     if (!niche) {
       await inTurn(names, 3, async n => { try {
@@ -1395,7 +1396,7 @@ async function loadRecs() {
     }
     if (!out.length) msg = names.length && !ok ? 'Could not reach the music site. Check your internet and try again.' : names.length ? 'Nothing new this time. Press New picks to look again.' : 'Songs need a creator name for this. Run Find covers & creators first.';
   } catch (e) { msg = 'Something went wrong. Try again.'; }
-  if (niche) { gems = out; gemMsg = msg; } else { recs = out; recMsg = msg; }
+  if (niche) { frees = await gifts || []; gems = out; gemMsg = msg; } else { recs = out; recMsg = msg; }
   recBusy = false; if (mode === 'recs') { if ((recTab === 'gems') !== niche && (recTab === 'gems' ? gems : recs) === null) loadRecs(); else render(); }
 }
 const isSmall = a => a.nb_fan >= 150 && a.nb_fan <= 20000;
@@ -1403,19 +1404,105 @@ const web = u => /^https:\/\//.test(u || '') ? u : '';
 function renderRecs(body) {
   if (!unlocked()) recTab = 'you';
   const g = recTab === 'gems', list = g ? gems : recs, msg = g ? gemMsg : recMsg;
+  const card = (r, k) => `<div class="card" style="cursor:default"><div class="art" style="background:#777"><img loading="lazy" src="${esc(web(r.pic))}" alt=""></div><div class="line"><div><div class="t">${esc(r.title)}</div><div class="a">${esc(r.artist)}${r.fans ? ' · ' + r.fans.toLocaleString() + ' fans' : ''}</div></div></div>
+      ${r.free ? `<a class="a lic" target="_blank" rel="noreferrer" href="${esc(web(r.page))}">Free · ${esc(r.lic)}</a>` : ''}<div class="chips" style="margin:8px 0 0"><button class="pill ${r.free ? '' : 'fill'}" data-r="${k}">${k === clipOn ? '❚❚ Stop' : r.free ? '▶ Play' : '▶ Listen'}</button>${
+      r.free ? (r.open ? `<a class="pill fill lnk" target="_blank" rel="noreferrer" href="${esc(web(r.clip))}">Open</a>` : `<button class="pill fill" data-dl="${k.slice(1)}">${esc(r.st || '⇩ Download')}</button>`)
+      : (g ? `<a class="pill lnk" target="_blank" rel="noreferrer" href="https://bandcamp.com/search?q=${encodeURIComponent(r.artist + ' ' + r.title)}">Get it</a>` : '') + `<a class="pill lnk" target="_blank" rel="noreferrer" href="https://www.youtube.com/results?search_query=${encodeURIComponent(r.artist + ' ' + r.title)}">YouTube</a>`}</div></div>`;
+  const cards = (l, c) => '<div class="cards">' + l.map((r, i) => card(r, c + i)).join('') + '</div>', none = t => `<div class="empty" style="padding:26px">${t}</div>`;
   body.innerHTML = (unlocked() ? `<div class="chips"><button class="pill ${g ? '' : 'fill'}" data-rt="you">For you</button><button class="pill ${g ? 'fill' : ''}" data-rt="gems">💎 Hidden gems</button></div>` : '') +
-    `<div class="bar"><div style="flex:1"><h2>${g ? 'Hidden gems' : 'Recommended for you'}</h2><div class="a">${g ? 'The best songs of small creators close to your taste, with 20,000 fans or fewer.' : "Songs like yours that you don't have. Each one is only shown once."} ▶ plays a 30-second clip.</div></div><button class="pill" id="rNew">↻ New picks</button></div>` +
-    (list === null ? `<div class="empty">${g ? 'Digging for hidden gems…' : 'Finding songs for you…'}</div>` : msg ? `<div class="empty">${msg}</div>` : '<div class="cards">' + list.map((r, i) =>
-      `<div class="card" style="cursor:default"><div class="art" style="background:#777"><img loading="lazy" src="${esc(web(r.pic))}" alt=""></div><div class="line"><div><div class="t">${esc(r.title)}</div><div class="a">${esc(r.artist)}${r.fans ? ' · ' + r.fans.toLocaleString() + ' fans' : ''}</div></div></div>
-      <div class="chips" style="margin:8px 0 0"><button class="pill fill" data-r="${i}">${i === clipOn ? '❚❚ Stop' : '▶ Listen'}</button><a class="pill lnk" target="_blank" rel="noreferrer" href="https://www.youtube.com/results?search_query=${encodeURIComponent(r.artist + ' ' + r.title)}">YouTube</a></div></div>`).join('') + '</div>');
+    `<div class="bar"><div style="flex:1"><h2>${g ? 'Hidden gems' : 'Recommended for you'}</h2><div class="a">${g ? 'Little-known music close to your taste.' : "Songs like yours that you don't have. Each one is only shown once. ▶ plays a 30-second clip."}</div></div><button class="pill" id="rNew">↻ New picks</button></div>` +
+    (list === null ? `<div class="empty">${g ? 'Digging for hidden gems…' : 'Finding songs for you…'}</div>` : !g ? (msg ? `<div class="empty">${msg}</div>` : cards(list, 'r')) :
+      `<h2 class="hh">Free to download</h2><p class="sub">Given away by their creators. Most are rated 4–5 stars by listeners. ▶ plays the whole song. Download puts it in its style folder.</p>` + (frees && frees.length ? cards(frees, 'f') : none('No free songs this time. Press New picks to look again.')) +
+      `<h2 class="hh" style="margin-top:28px">Small creators</h2><p class="sub">With 20,000 fans or fewer. ▶ plays a 30-second clip. Get it opens Bandcamp, where many small creators sell their music, or give it away.</p>` + (msg ? none(msg) : cards(list, 'g')));
   $('rNew').onclick = loadRecs;
   body.querySelectorAll('[data-rt]').forEach(b => b.onclick = () => { stopClip(); recTab = b.dataset.rt; render(); });
+  body.querySelectorAll('[data-dl]').forEach(b => b.onclick = () => getFree(frees[+b.dataset.dl]));
   body.querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
-    const i = +b.dataset.r; if (clipOn === i) { stopClip(); renderRecs(body); return; }
+    const k = b.dataset.r; if (clipOn === k) { stopClip(); renderRecs(body); return; }
     if (!au.paused) au.pause();
-    clipOn = i; clip2.src = web(list[i].clip); clip2.volume = vol; clip2.play().catch(() => { toast("This clip won't play"); stopClip(); }); renderRecs(body);
+    clipOn = k; clip2.src = web((k[0] === 'f' ? frees : list)[+k.slice(1)].clip); clip2.volume = vol; clip2.play().catch(() => { if (clipOn === k) { toast("This one won't play"); stopClip(); if (mode === 'recs') render(); } }); renderRecs(body);
   });
 }
+// ---------- hidden gems you can keep: music its creators give away (Internet Archive netlabels, Creative Commons) ----------
+const FREE_TAGS = {
+  'Dreamy & Shoegaze': ['shoegaze', 'dreampop', 'dream pop', 'slowcore'], 'Goth & Darkwave': ['darkwave', 'gothic', 'post-punk', 'coldwave', 'industrial'], 'Indie & Alternative': ['indie', 'indie rock', 'indie pop', 'alternative'],
+  'Metal': ['metal', 'sludge', 'doom'], 'Rock': ['rock', 'punk', 'garage', 'post-rock'], 'Pop & Dance': ['pop', 'synthpop', 'house', 'electropop', 'dance'], 'Rap & Hip-Hop': ['hip-hop', 'hiphop', 'hip hop', 'rap'],
+  'Slowed, Hardstyle & Edits': ['hardstyle', 'hardcore', 'breakcore', 'witch house', 'gabber'], 'Anime, Games & Soundtracks': ['chiptune', 'chiptunes', '8bit', '8-bit', 'soundtrack', 'gameboy'],
+  'Soul, Funk & Chill': ['chillout', 'downtempo', 'trip-hop', 'triphop', 'jazz', 'funk'], 'Espanol': ['latin', 'cumbia', 'spanish', 'español'], 'International & Classics': ['folk', 'acoustic', 'world']
+};
+let frees = null;
+/** The archive answers directly; if the browser blocks that, it's asked again through the sealed-off frame. */
+async function archive(path) {
+  const u = 'https://archive.org/' + path;
+  try { const r = await fetch(u, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error('archive'); return await r.json(); }
+  catch (e) { return sealed(u + (path.includes('?') ? '&' : '?') + 'callback=cb', 20000); }
+}
+const oneOf = x => String((Array.isArray(x) ? x[0] : x) || '').trim();
+const licence = u => { const m = /\/licenses\/([a-z-]+)\//i.exec(u || ''); return m ? 'CC ' + m[1].toUpperCase() : /publicdomain/i.test(u || '') ? 'Public domain' : ''; };
+const secs = l => String(l || '').split(':').reduce((a, b) => a * 60 + parseFloat(b), 0) || 0;
+async function freeReleases(style) { // well rated, not huge, one creator, and the licence must allow downloading
+  const q = rated => 'advancedsearch.php?output=json&rows=300&fl%5B%5D=identifier&fl%5B%5D=creator&fl%5B%5D=licenseurl&sort%5B%5D=downloads+desc&q=' + encodeURIComponent(
+    `collection:netlabels AND mediatype:audio AND licenseurl:*creativecommons* AND downloads:[500 TO 60000] AND NOT creator:"Various Artists" AND NOT subject:(noise OR "harsh noise" OR noisecore OR drone OR goregrind OR grindcore) AND subject:(${FREE_TAGS[style].map(t => `"${t}"`).join(' OR ')})` + (rated ? ' AND avg_rating:[4 TO 5]' : ''));
+  const get = async r => ((await archive(q(r))).response || {}).docs || [];
+  let d = await get(true); if (d.length < 15) d = d.concat(await get(false)); return d.filter(x => /^[\w.-]+$/.test(x.identifier || '') && licence(oneOf(x.licenseurl)));
+}
+async function freeSong(doc, style, have, old) {
+  const files = (await archive('metadata/' + doc.identifier + '/files')).result || [], who = oneOf(doc.creator);
+  const list = files.filter(f => /\.mp3$/i.test(f.name || '') && !/64kb/i.test(f.name + f.format) && f.private !== 'true' && secs(f.length) >= 90 && secs(f.length) <= 480).slice(0, 5).map(f => {
+    const artist = oneOf(f.creator) || oneOf(f.artist) || who; let title = oneOf(f.title) || cleanName(f.name.split('/').pop());
+    title = title.replace(/^\s*\d{1,2}\s*[-._)]\s*/, ''); if (artist && title.toLowerCase().startsWith(artist.toLowerCase() + ' - ')) title = title.slice(artist.length + 3);
+    return { title: title.trim(), artist, style, free: true, size: +f.size || 0, lic: licence(oneOf(doc.licenseurl)), page: 'https://archive.org/details/' + doc.identifier, pic: 'https://archive.org/services/img/' + doc.identifier, clip: 'https://archive.org/download/' + doc.identifier + '/' + f.name.split('/').map(encodeURIComponent).join('/') };
+  }).filter(t => t.title && t.artist && !/^(various|unknown|v\/?a\b)/i.test(t.artist) && !have(t.title, t.artist) && !old.has(recKey(t)));
+  return list.length ? mix(list.slice(0, 3))[0] : null;
+}
+async function loadFree() {
+  const n = {}; songs.forEach(s => { if (FREE_TAGS[s.folder]) n[s.folder] = (n[s.folder] || 0) + 1 + plays(s) * 3 + (favs.has(s.id) ? 2 : 0); });
+  const pool = Object.keys(n).length ? n : Object.fromEntries(Object.keys(FREE_TAGS).map(k => [k, 1])), pick = []; // the styles you have and play most come up most
+  while (pick.length < 3 && Object.keys(pool).length) { let r = Math.random() * Object.values(pool).reduce((a, b) => a + b, 0); for (const k of Object.keys(pool)) if ((r -= pool[k]) <= 0) { pick.push(k); delete pool[k]; break; } }
+  const have = myLibrary(), old = new Set(store.get('recShown', [])), out = []; let ok = 0;
+  await Promise.all(pick.map(async st => { try {
+    const got = []; const docs = mix(await freeReleases(st)); ok++;
+    await inTurn(docs.slice(0, 9), 2, async d => { if (got.length >= 4) return; try { const t = await freeSong(d, st, have, old); if (t && got.length < 4) got.push(t); } catch (e) {} });
+    out.push(...got);
+  } catch (e) {} }));
+  if (pick.length && !ok) throw new Error('archive');
+  return pickNew(mix(out), 1, 12);
+}
+/** Puts one song straight into the list, without looking through the whole folder again. */
+async function addSong(path, file) {
+  const p = path.split('/'), folder = p[p.length - 2] || 'Music', s = await makeSong(path, folder, file);
+  songs.push(s); songs.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })); byId.set(s.id, s);
+  const f = folders.find(x => x.name === folder); if (f) f.ids.push(s.id); else { folders.push({ name: folder, ids: [s.id], folder: true }); folders.sort((a, b) => a.name.localeCompare(b.name)); }
+  return s;
+}
+async function getFree(t) {
+  if (t.st) return;
+  if (!dirHandle || !songs.length) { toast('Open your music folder first, so the song has somewhere to go'); return; }
+  try { if (await dirHandle.requestPermission({ mode: 'readwrite' }) !== 'granted') throw 0; } catch (e) { toast('Press Download again and choose Allow, so the song can be saved'); return; }
+  const say = x => { t.st = x; document.querySelectorAll('[data-dl]').forEach(b => { if (frees && frees[+b.dataset.dl] === t) b.textContent = x; }); };
+  say('Starting…'); let w = null;
+  try {
+    let r; try { r = await fetch(t.clip, { credentials: 'omit', referrerPolicy: 'no-referrer' }); } catch (e) { throw new Error('blocked'); }
+    if (!r.ok) throw new Error('site');
+    const all = +r.headers.get('content-length') || t.size, rd = r.body.getReader(), parts = []; let n = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; if (all) say(Math.min(99, Math.round(n / all * 100)) + '%'); }
+    let blob = new Blob(parts, { type: 'audio/mpeg' }); if (blob.size < 100000 || (all && blob.size !== all)) throw new Error('cut'); // only whole songs are kept
+    const tg = await readTags(blob), twin = await sameSong(blob, tg); if (twin) { say('You have it'); toast('You already have this one: ' + twin.title); return; }
+    if (!tg.end) blob = new Blob([id3(t.title, t.artist), blob], { type: 'audio/mpeg' });
+    const at = [...stylesAt(), t.style], name = safeName(t.artist + ' - ' + t.title, 'Song') + '.mp3', d = await dirAt(at, true);
+    let there = true; try { await d.getFileHandle(name); } catch (e) { if (e.name !== 'NotFoundError') throw e; there = false; } // never write over a song
+    if (there) { say('You have it'); return; }
+    const h = await d.getFileHandle(name, { create: true }); w = await h.createWritable(); await w.write(blob); await w.close(); w = null;
+    const s = await addSong([...at, name].join('/'), await h.getFile());
+    await useMatch(s, { title: t.title, artist: t.artist, art: s.apic ? '' : t.pic }, true); saveEdits();
+    say('✓ Saved'); toast(`"${t.title}" is in ${t.style} ✓`); if (mode === 'recs') render();
+  } catch (e) {
+    if (w) try { await w.abort(); } catch (x) {}
+    t.st = ''; if (e.message === 'blocked') { t.open = true; toast('Your browser blocked it. Press Open, save the song there, then drop it into Convert.'); } else toast(e.message === 'cut' ? 'The download got cut off. Try again.' : "Couldn't download this one. Try again.");
+    if (mode === 'recs') render();
+  }
+}
+
 /** The secret corner: only a fingerprint of the code is kept here. */
 async function trySecret(txt) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt.trim().toLowerCase()));

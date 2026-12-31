@@ -155,5 +155,124 @@ final class Picks {
         return out;
     }
 
+    // ---------- free to download: music its creators give away (Internet Archive netlabels, Creative Commons) ----------
+    static final class Free { String title, artist, style, clip, cover, page, licence; long size; volatile String state = ""; }
+
+    static final String[][] FREE_TAGS = {
+            {"Dreamy & Shoegaze", "shoegaze", "dreampop", "dream pop", "slowcore"}, {"Goth & Darkwave", "darkwave", "gothic", "post-punk", "coldwave", "industrial"},
+            {"Indie & Alternative", "indie", "indie rock", "indie pop", "alternative"}, {"Metal", "metal", "sludge", "doom"}, {"Rock", "rock", "punk", "garage", "post-rock"},
+            {"Pop & Dance", "pop", "synthpop", "house", "electropop", "dance"}, {"Rap & Hip-Hop", "hip-hop", "hiphop", "hip hop", "rap"},
+            {"Slowed, Hardstyle & Edits", "hardstyle", "hardcore", "breakcore", "witch house", "gabber"}, {"Anime, Games & Soundtracks", "chiptune", "chiptunes", "8bit", "8-bit", "soundtrack", "gameboy"},
+            {"Soul, Funk & Chill", "chillout", "downtempo", "trip-hop", "triphop", "jazz", "funk"}, {"Espanol", "latin", "cumbia", "spanish", "español"}, {"International & Classics", "folk", "acoustic", "world"}};
+
+    /** The site sends some fields as one text or as a list of texts. */
+    static String one(Map<?, ?> m, String k) {
+        Object v = m.get(k);
+        if (v instanceof List && !((List<?>) v).isEmpty()) v = ((List<?>) v).get(0);
+        return v instanceof String ? ((String) v).trim() : "";
+    }
+
+    static String licence(String url) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("/licenses/([a-zA-Z-]+)/").matcher(url);
+        return m.find() ? "CC " + m.group(1).toUpperCase(Locale.ROOT) : url.toLowerCase(Locale.ROOT).contains("publicdomain") ? "Public domain" : "";
+    }
+
+    /** "200.5" or "3:20" */
+    static double seconds(String l) {
+        double s = 0;
+        try { for (String p : l.split(":")) s = s * 60 + Double.parseDouble(p); } catch (Exception e) { return 0; }
+        return s;
+    }
+
+    private static List<Map<?, ?>> maps(Object l) {
+        List<Map<?, ?>> out = new ArrayList<>();
+        if (l instanceof List) for (Object o : (List<?>) l) if (o instanceof Map) out.add((Map<?, ?>) o);
+        return out;
+    }
+
+    /** Well rated, not huge, by one creator, and with a licence that allows downloading. */
+    static List<Map<?, ?>> releases(Fetch f, String[] tags, boolean rated) throws Exception {
+        StringBuilder t = new StringBuilder();
+        for (int i = 1; i < tags.length; i++) t.append(i > 1 ? " OR " : "").append('"').append(tags[i]).append('"');
+        String q = "collection:netlabels AND mediatype:audio AND licenseurl:*creativecommons* AND downloads:[500 TO 60000] AND NOT creator:\"Various Artists\""
+                + " AND NOT subject:(noise OR \"harsh noise\" OR noisecore OR drone OR goregrind OR grindcore) AND subject:(" + t + ")" + (rated ? " AND avg_rating:[4 TO 5]" : "");
+        Object root = new Styles.Json(f.get("https://archive.org/advancedsearch.php?output=json&rows=300&fl%5B%5D=identifier&fl%5B%5D=creator&fl%5B%5D=licenseurl&sort%5B%5D=downloads+desc&q="
+                + URLEncoder.encode(q, "UTF-8"))).value();
+        Object res = root instanceof Map ? ((Map<?, ?>) root).get("response") : null;
+        List<Map<?, ?>> out = new ArrayList<>();
+        for (Map<?, ?> d : maps(res instanceof Map ? ((Map<?, ?>) res).get("docs") : null))
+            if (one(d, "identifier").matches("[\\w.-]+") && !licence(one(d, "licenseurl")).isEmpty()) out.add(d);
+        return out;
+    }
+
+    /** One song of a release that you don't have and haven't been shown, or null. */
+    static Free songOf(Fetch f, Map<?, ?> doc, String style, Library lib, Set<String> shown, Random rnd) throws Exception {
+        String id = one(doc, "identifier"), who = one(doc, "creator");
+        Object root = new Styles.Json(f.get("https://archive.org/metadata/" + id + "/files")).value();
+        List<Free> l = new ArrayList<>();
+        int n = 0;
+        for (Map<?, ?> x : maps(root instanceof Map ? ((Map<?, ?>) root).get("result") : null)) {
+            String name = one(x, "name");
+            double s = seconds(one(x, "length"));
+            if (!name.toLowerCase(Locale.ROOT).endsWith(".mp3") || (name + one(x, "format")).toLowerCase(Locale.ROOT).contains("64kb") || one(x, "private").equals("true") || s < 90 || s > 480) continue;
+            if (++n > 5) break;
+            Free g = new Free();
+            g.artist = one(x, "creator");
+            if (g.artist.isEmpty()) g.artist = one(x, "artist");
+            if (g.artist.isEmpty()) g.artist = who;
+            g.title = one(x, "title");
+            if (g.title.isEmpty()) g.title = name.substring(name.lastIndexOf('/') + 1, name.length() - 4).replace('_', ' ');
+            g.title = g.title.replaceFirst("^\\s*\\d{1,2}\\s*[-._)]\\s*", "").trim();
+            if (!g.artist.isEmpty() && g.title.toLowerCase(Locale.ROOT).startsWith(g.artist.toLowerCase(Locale.ROOT) + " - ")) g.title = g.title.substring(g.artist.length() + 3).trim();
+            if (g.title.isEmpty() || g.artist.isEmpty() || g.artist.matches("(?i)(various|unknown|v/?a\\b).*") || lib.has(g.title, g.artist) || shown.contains(key(g.title, g.artist))) continue;
+            StringBuilder p = new StringBuilder();
+            for (String part : name.split("/")) p.append('/').append(URLEncoder.encode(part, "UTF-8").replace("+", "%20"));
+            g.clip = "https://archive.org/download/" + id + p;
+            g.cover = "https://archive.org/services/img/" + id;
+            g.page = "https://archive.org/details/" + id;
+            g.licence = licence(one(doc, "licenseurl"));
+            g.style = style;
+            try { g.size = Long.parseLong(one(x, "size")); } catch (Exception ignored) { }
+            l.add(g);
+        }
+        return l.isEmpty() ? null : l.get(rnd.nextInt(Math.min(3, l.size())));
+    }
+
+    /** Free songs from three of your styles. weights = how much you like each style. */
+    static List<Free> free(Fetch f, Map<String, Integer> weights, Library lib, Set<String> shown, Random rnd) throws Exception {
+        List<String[]> pool = new ArrayList<>(), pick = new ArrayList<>();
+        for (String[] t : FREE_TAGS) if (weights.isEmpty() || weights.containsKey(t[0])) pool.add(t);
+        while (pick.size() < 3 && !pool.isEmpty()) {
+            int all = 0;
+            for (String[] t : pool) all += weights.isEmpty() ? 1 : Math.max(1, weights.get(t[0]));
+            int r = rnd.nextInt(all);
+            for (String[] t : pool) { r -= weights.isEmpty() ? 1 : Math.max(1, weights.get(t[0])); if (r < 0) { pick.add(t); pool.remove(t); break; } }
+        }
+        final List<Free> out = Collections.synchronizedList(new ArrayList<>());
+        final Set<String> makers = Collections.synchronizedSet(new HashSet<>());
+        java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newFixedThreadPool(3); // the three styles at the same time
+        List<java.util.concurrent.Future<?>> jobs = new ArrayList<>();
+        for (String[] t : pick) jobs.add(ex.submit(() -> {
+            List<Map<?, ?>> docs = releases(f, t, true);
+            if (docs.size() < 15) docs.addAll(releases(f, t, false));
+            Collections.shuffle(docs, rnd);
+            int got = 0;
+            for (int i = 0; i < docs.size() && i < 8 && got < 4; i++) {
+                try {
+                    Free g = songOf(f, docs.get(i), t[0], lib, shown, rnd);
+                    if (g != null && makers.add(norm(g.artist)) && shown.add(key(g.title, g.artist))) { out.add(g); got++; }
+                } catch (Exception ignored) { }
+            }
+            return null;
+        }));
+        ex.shutdown();
+        Exception err = null;
+        int ok = 0;
+        for (java.util.concurrent.Future<?> j : jobs) try { j.get(); ok++; } catch (Exception e) { err = e; }
+        if (ok == 0 && err != null) throw err;
+        Collections.shuffle(out, rnd);
+        return out;
+    }
+
     static String key(String title, String artist) { return bareTitle(title, artist) + "|" + norm(artist); }
 }
